@@ -20,10 +20,11 @@ shown twice as large.
 - Textures have half the size of the original, and the picture is coarser than on a PC.
 
 **How far it was tested.** On the badge, by script: `escape1`, `escape2`, `tram`, `village1`, `crypt1`, `crypt2`, `church`, `boss1`,
-`dam` and `swf`, and the first scene. The other 21 levels ran on a PC only, with the same engine and the badge's limits for memory. A script went
+`dam` and `swf`, and the first scene; with 0.2.0 also `chateau`, `dark`, `norway`, `castle`, `boss2`, `cutscene11`, `dig`, `end`, `factory`, `village2` and
+`xlabs`, the last seven for nine seconds each. The other levels ran on a PC only, with the same engine and the badge's limits for memory. A script went
 from "New game" to the credits there: in each level a fight with five soldiers, a saved game made and loaded, and then the event that
 ends the level. **Nobody has walked through the levels to their ends**, on the badge or on the PC, so a door that does not open would be news to us.
-A gamepad and a mouse were made up by the script; nobody has reported on real ones yet.
+The gamepad and the mouse of these runs were made up by the script.
 
 Measured on the badge on 30 December 2026, by script, with a test build of the same code as 0.1.0:
 
@@ -38,7 +39,13 @@ Measured on the badge on 30 December 2026, by script, with a test build of the s
 | `dam` | 13.1 s | 17.3 | 8.7 | - | - | 1.3 MB |
 | `swf` | 14.1 s | - | - | 15.5 | 11.4 | 1.0 MB |
 
-0.1.0 itself was played by hand on the badge on 30 December 2026: it "runs (pretty good)". Which levels were played was not written down, and no game was saved.
+With the fog of 0.2.0, by script on the same day, eight seconds each with the fog on and off (median pictures a second): `crypt1` 15.8 and 16.4,
+`crypt2` 27.0 and 28.5, `dam` 20.7 and 21.0, `escape1` 24.6 and 28.9, `chateau` 32.5 and 37.7, `castle` 26.3 and 28.9, `norway` 22.1 and 22.6. `dark` is slow: 9.5 with
+and without fog. The lowest
+free memory in 14 levels was 1.4 MB. The film showed 4,128 of its 4,142 pictures, and its sound came too late once.
+
+Both versions were played by hand on the badge on 30 December 2026. 0.1.0: it "runs (pretty good)". 0.2.0, with the film: "looks sounds and plays
+great !!". Which levels were played and with which controls was not written down, nor whether the film was skipped or a game was saved.
 
 ## Files of the game
 
