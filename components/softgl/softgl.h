@@ -74,4 +74,12 @@ void  sgl_tex_sizes(uint32_t bytes[3], uint32_t number[3]);
 // What is drawn between sgl_behind(true) and sgl_behind(false) shows only where nothing was drawn before it, whatever its depth, and has
 // a depth of its own: a sky with clouds and mountains after the level that hides most of it. A band without a hole leaves it out.
 void  sgl_behind(bool on);
+// Fog by distance (GL_FOG). The surfaces that hide what is behind them are drawn without it; sgl_fog() then puts it over the picture of this
+// scene from the depth of each pixel, once. What is drawn after it, and shows what is behind it, gets the fog at its corners.
+void  sgl_fog(void);
+// The sky has no depth: fog as at this distance over all that has none.
+void  sgl_fog_sky(float distance);
+// The texture that is bound becomes the engine's picture of fog volumes: s the way through the fog, t the depth in it. Of the picture only
+// the curve is kept, n values of 0 to 1 (R_FogFactor()).
+void  sgl_fog_curve(const float* curve, int n);
 void* sgl_proc(const char* name);  // "glBindTexture" and so on; NULL when there is none

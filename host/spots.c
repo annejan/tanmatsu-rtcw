@@ -82,6 +82,6 @@ void spots_frame(void) {
         sgl_stats.verts, sgl_stats.states, sgl_stats.pixels, mds_ents, mds_surfs, mds_verts, mds_bones, mds_tags, cost, sgl_stats.dropped, mds_cost_bones, mds_cost_skin);
     mds_cost_bones = mds_cost_skin = 0;
     mds_surfs = mds_verts = mds_bones = mds_ents = mds_tags = 0;
-    if (k >= num) { void ef_stats(const char *); ef_stats("end"); void tables_dump(void); tables_dump(); printf("[quit] spots\n"); fflush(stdout); _exit(0); }
+    if (k >= num) { void ef_stats(const char *); ef_stats("end"); printf("[quit] spots\n"); fflush(stdout); _exit(0); }
     if (t % each == 0) Cbuf_AddText(va("setviewpos %d %d %d %d\n", (int)spot[k].at[0], (int)spot[k].at[1], (int)spot[k].at[2] + 2, v % 4 * 90 + 45));
 }

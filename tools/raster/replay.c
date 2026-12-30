@@ -48,6 +48,7 @@ int main(int argc, char** argv) {
         sgl_w = head[0], sgl_h = head[1], f.ntris = head[2], f.nverts = head[3], f.nattr1 = head[4], f.nstates = head[5], f.nrefs = head[6];
         const int bands = (sgl_h + SGL_BAND_ROWS - 1) / SGL_BAND_ROWS;
         if (fread(f.first, sizeof f.first, 1, in) != 1) return 2;
+        f.fogs = get(in, MAX_FOGS * sizeof(fog_t));
         f.tris = get(in, f.ntris * sizeof(tri_t)), f.pos = get(in, f.nverts * sizeof(pos_t)), f.attr = get(in, f.nverts * sizeof(attr_t));
         f.attr1 = get(in, f.nattr1 * sizeof(attr1_t)), f.states = get(in, f.nstates * sizeof(state_t)), f.refs = get(in, f.first[bands] * 2);
         f.picture = aligned_alloc(128, sgl_w * sgl_h * 2);
@@ -110,7 +111,7 @@ int main(int argc, char** argv) {
         printf("%s: %u triangles, %u pixels\n", argv[i], (unsigned)f.ntris, (unsigned)pixels);
         for (uint32_t t = 1; t <= head[7]; t++) free(tex[t].data);
         for (uint32_t u = 0; u < units; u++) free(unpacked[u]);
-        free(tex), free(f.tris), free(f.pos), free(f.attr), free(f.attr1), free(f.states), free(f.refs), free(f.picture);
+        free(tex), free(f.tris), free(f.pos), free(f.attr), free(f.attr1), free(f.states), free(f.refs), free(f.picture), free(f.fogs);
         if (sgl_paths) sgl_paths(1);
     }
     return 0;

@@ -214,6 +214,61 @@ static __attribute__((noinline)) void lamp(uint16_t* restrict c, int n, uint32_t
 #endif
 }
 
+// Dither for the fog: 0 to 15, for eight pixels from any column.
+static const uint16_t dither[4][8] __attribute__((aligned(16))) = {
+    {0, 8, 2, 10, 0, 8, 2, 10}, {12, 4, 14, 6, 12, 4, 14, 6}, {3, 11, 1, 9, 3, 11, 1, 9}, {15, 7, 13, 5, 15, 7, 13, 5}};
+
+void sgl_dithered(uint16_t to[4], const int16_t colour[3], int y) {
+    uint16_t k[12], full[8], black[8] = {0}, o[8];
+    for (int i = 0; i < 8; i++) full[i] = 128;
+    vec_fog_k(k, colour);
+    vec_fog_c(o, full, black, k, dither[y & 3], 0);
+    for (int i = 0; i < 4; i++) to[i] = o[i];
+}
+
+// m of 128 parts of k's colour over n pixels.
+INLINE void fog_piece(uint16_t* restrict c, int n, uint32_t mask, const uint16_t* m, const uint16_t* k, int x, int y) {
+    uint16_t o[SEG] __attribute__((aligned(16))), q[8] __attribute__((aligned(16)));
+    for (int i = 0; i < 8; i++) q[i] = dither[y & 3][(x + i) & 7];
+    vec_fog(o, m, c, k, q, n > 8);
+    const uint16_t* from = o;
+    if (mask == (1u << n) - 1) for (uint16_t* const end = c + n; c != end; c++, from++) *c = *from;
+    else for (; mask; mask >>= 1, c++, from++) if (mask & 1) *c = *from;
+}
+
+// A piece of a surface in a fog volume. u: the way through the fog, v: the depth in it, both 16.16. This is the engine's R_FogFactor().
+static __attribute__((noinline)) void mist(uint16_t* restrict c, int n, uint32_t mask, const uint8_t* curve, const uint16_t* k, int32_t u, int32_t v,
+                                           int32_t du, int32_t dv, int x, int y) {
+#define INSIDE(a, m) ((a) < 0 ? 0 : (a) > (m) ? (m) : (a))
+    const int32_t u1 = u + du * (n - 1), v1 = v + dv * (n - 1);
+    int32_t       s = INSIDE(u - 128, 8192), t = INSIDE(v - 2048, 61440) * 17477 >> 14;
+    const int32_t s1 = INSIDE(u1 - 128, 8192), t1 = INSIDE(v1 - 2048, 61440) * 17477 >> 14;
+#undef INSIDE
+    if (!(s | s1) || !(t | t1)) return;
+    const int32_t ds = to_int((float)(s1 - s) * part[n > 1 ? n - 1 : 1]), dt = to_int((float)(t1 - t) * part[n > 1 ? n - 1 : 1]);
+    uint16_t      m[SEG] __attribute__((aligned(16)));
+    uint32_t      any = 0;
+    for (int i = 0; i < n; i++, s += ds, t += dt) any |= m[i] = curve[(uint32_t)s * (uint32_t)t >> 21];
+    if (any) fog_piece(c, n, mask, m, k, x, y);
+}
+
+// A piece of a state's veil. u and v: 16.16 texels of level 0.
+static __attribute__((noinline)) void veil(uint16_t* restrict c, int n, uint32_t mask, const tex_t* t, const uint16_t* texels, int level, const uint16_t* k,
+                                           const piece_t* p, int x, int y) {
+    const int lw = t->lw > level ? t->lw - level : 0, lh = t->lh > level ? t->lh - level : 0, w = (1 << lw) - 1, h = (1 << lh) - 1;
+    int32_t   u = p->u, v = p->v, a = p->c[3];
+    uint16_t  m[SEG] __attribute__((aligned(16)));
+    uint32_t  any = 0;
+    for (int i = 0; i < n; i++, u += p->du, v += p->dv, a += p->dc[3]) {
+        int s = u >> (16 + level), r = v >> (16 + level);
+        if (t->clamp) s = s < 0 ? 0 : s > w ? w : s, r = r < 0 ? 0 : r > h ? h : r;
+        else s &= w, r &= h;
+        const uint32_t part_of = t->fmt == FMT_4444 ? texels[(r << lw) + s] & 15 : 15;
+        any |= m[i] = (uint16_t)(part_of * (uint32_t)(a >> 16) * 138 >> 12);
+    }
+    if (any) fog_piece(c, n, mask, m, k, x, y);
+}
+
 // Grates, leaves: opaque 4444 where alpha is 128 or more, times the vertex colour, for five pixels and more. The texels go
 // to 565 two at a time. Only for a colour with alpha 255, as alpha times 1 is what the texel has.
 static __attribute__((noinline)) void cut_out(uint16_t* restrict c, uint16_t* restrict z, const uint16_t* restrict zv, int n, uint32_t mask,
@@ -690,7 +745,7 @@ static __attribute__((noinline)) void set_up(look_t* k, const frame_t* f, const 
         k->lod = fabsf(ta * inv) * (P0->iw * P1->iw * P2->iw);
         k->max_level = t0->mipped ? t0->levels - 1 : 0;
         if (k->filter) k->how = HOW_FILTER;
-        set_level(k, t0, (tex_t*)st->tex0, w0);  // an affine triangle keeps it
+        if (t0->fmt != FMT_FOG) set_level(k, t0, (tex_t*)st->tex0, w0);  // an affine triangle keeps it
     } else {
         k->su = k->sv = (plane_t){0}, k->du = k->dv = 0;
     }
@@ -718,6 +773,12 @@ static __attribute__((noinline)) void set_up(look_t* k, const frame_t* f, const 
                   (float)(A2->rgba >> s & 255), x10, y10, x20, y20, inv);
             k->dcol[i] = to_int(k->col[i].dx * 65536.f);
         }
+    }
+    if (t0 && (t0->fmt == FMT_FOG || st->veil)) {  // one colour; no texture, or its alpha only
+        const int16_t c[3] = {(int16_t)((k->c0[0] >> 16) * 496 / 255), (int16_t)((k->c0[1] >> 16) * 1008 / 255), (int16_t)((k->c0[2] >> 16) * 496 / 255)};
+        vec_fog_k(k->vec, c);
+        k->slow = false;
+        return;
     }
     if (k->flat && st->blend == BL_ADD) {
         vec_add_k(k->vec, (k->c0[0] >> 16) + 1, (k->c0[1] >> 16) + 1, (k->c0[2] >> 16) + 1);
@@ -874,11 +935,15 @@ enum {
     KIND_MODEL,  // opaque 565 times the vertex colour
     KIND_ALPHA,  // 4444 over the picture, writes no depth
     KIND_ADD,    // 565 added to the picture, writes no depth
+    KIND_MIST,   // fog volumes
+    KIND_VEIL,   // see state_t
     KIND_LAMP,   // the light of lamps and shots on what is drawn already: 565 times the picture, added to it
 };
 
 int sgl_kind_of(const state_t* st) {
     const tex_t* t = &st->t0;
+    if (st->cmd == CMD_TRIS && st->tex0 && t->fmt == FMT_FOG) return KIND_MIST;
+    if (st->veil) return KIND_VEIL;
     if (st->cmd == CMD_TRIS && st->ztest && st->zequal && !st->zwrite && st->atest == AT_NONE && st->tex0 && st->env1 == ENV_OFF &&
         st->blend == BL_LIGHT && t->fmt == FMT_565) {
         return KIND_LAMP;
@@ -940,7 +1005,7 @@ INLINE uint32_t draw_tri(const frame_t* f, const tri_t* t, const state_t* st, in
     const tex_t* const t0 = !ANY || st->tex0 ? &st->t0 : NULL;
     const tex_t* const t1 = &st->t1;
     // The state, where writes of pixels can't change it.
-    const bool  ztest = ANY ? st->ztest : true, zequal = ANY ? st->zequal : KIND == KIND_LAMP, late_z = ANY && st->atest != AT_NONE;
+    const bool  ztest = ANY || KIND == KIND_MIST || KIND == KIND_VEIL ? st->ztest : true, zequal = ANY || KIND == KIND_MIST || KIND == KIND_VEIL ? st->zequal : KIND == KIND_LAMP, late_z = ANY && st->atest != AT_NONE;
     const bool  zwrite = ANY ? st->zwrite : KIND == KIND_WORLD || KIND == KIND_MODEL;
     const bool  depth = ztest || zwrite;
     const float zscale = st->zscale, dd = iw.dx * zscale;
@@ -1065,8 +1130,17 @@ INLINE uint32_t draw_tri(const frame_t* f, const tri_t* t, const state_t* st, in
                 }
             }
 #undef LIGHT
+            if (KIND == KIND_MIST) {
+                mist(crow + x, n, mask, (const uint8_t*)t0->data, k.vec, p.u, p.v, p.du, p.dv, x, y);
+                continue;
+            }
             if (t0) {
                 if (!k.affine) set_level(&k, t0, (tex_t*)st->tex0, w);
+                if (KIND == KIND_VEIL) {
+                    const piece_t q = p;
+                    veil(crow + x, n, mask, t0, k.level.texels, k.now, k.vec, &q, x, y);
+                    continue;
+                }
                 const int32_t bias = filter ? 0x8000 : 0;
                 if ((ANY || KIND == KIND_ALPHA || KIND == KIND_ADD || KIND == KIND_LAMP) && k.clamp) {
                     int32_t u = p.u - bias, v = p.v - bias;
@@ -1144,6 +1218,8 @@ KIND_FN(draw_world, KIND_WORLD)
 KIND_FN(draw_model, KIND_MODEL)
 KIND_FN(draw_alpha, KIND_ALPHA)
 KIND_FN(draw_add, KIND_ADD)
+KIND_FN(draw_mist, KIND_MIST)
+KIND_FN(draw_veil, KIND_VEIL)
 KIND_FN(draw_lamp, KIND_LAMP)
 
 static inline void put(frame_t* f, uint32_t* at, uint32_t i) {
@@ -1268,6 +1344,41 @@ static bool holes(tiles_t* tl, const band_t* band, int rows) {
     return any;
 }
 
+#define FLAT 4  // of 128
+// Fog by distance over what is drawn. Most of a level indoors is too near for it: a column's farthest pixel tells.
+static void fog_over(tiles_t* tl, const band_t* band, int y0, int rows, const state_t* st, const fog_t* f) {
+    uint16_t k[12];
+    vec_fog_k(k, f->colour);
+    for (int i = st->sx0 >> 4; i * 16 < st->sx1; i++) {
+        uint16_t *c = band->colour + i * 16, *z = band->depth + i * 16;
+        const int w = sgl_w - i * 16 < 16 ? sgl_w - i * 16 : 16;
+        if (tl->old[i]) tl->far_[i] = w == 16 ? vec_least(z, sgl_w, rows) : farthest(z, sgl_w, w, rows), tl->old[i] = 0;
+        if (tl->far_[i] >> SGL_FOG_SHIFT) {  // 0: a hole, which tells nothing
+            const int most = f->part[tl->far_[i] >> SGL_FOG_SHIFT];
+            if (!most) continue;
+            // Nearly the same everywhere, as thin fog is: no look at each pixel. What this is off by is less than a step of the picture's colours.
+            const int least = w == 16 ? f->part[vec_most(z, sgl_w, rows) >> SGL_FOG_SHIFT] : 0;
+            if (most - least <= FLAT) {
+                uint16_t m[16] __attribute__((aligned(16)));
+                if (most < 2) continue;
+                for (int x = 0; x < 16; x++) m[x] = (uint16_t)((most + least + 1) >> 1);
+                for (int y = 0; y < rows; y++, c += sgl_w) vec_fog(c, m, c, k, dither[(y0 + y) & 3], 1);
+                continue;
+            }
+        }
+        for (int y = 0; y < rows; y++, c += sgl_w, z += sgl_w) {
+            uint16_t m[16] __attribute__((aligned(16)));
+            uint32_t any = 0;
+            for (int x = 0; x < w; x += 4) {
+                const uint32_t a = f->part[z[x] >> SGL_FOG_SHIFT], b = f->part[z[x + 1] >> SGL_FOG_SHIFT];
+                const uint32_t d = f->part[z[x + 2] >> SGL_FOG_SHIFT], e = f->part[z[x + 3] >> SGL_FOG_SHIFT];
+                m[x] = (uint16_t)a, m[x + 1] = (uint16_t)b, m[x + 2] = (uint16_t)d, m[x + 3] = (uint16_t)e, any |= a | b | d | e;
+            }
+            if (any) vec_fog(c, m, c, k, dither[(y0 + y) & 3], w > 8);
+        }
+    }
+}
+
 #ifdef SGL_CHECK  // on the PC: every band is drawn without hidden() too, which must not change a pixel
 #include <stdio.h>
 static bool     draw_all;
@@ -1310,15 +1421,27 @@ static uint32_t draw_band(const frame_t* f, int band, const band_t* out) {
             if (behind) memcpy(out->depth, out->keep, bytes), tiles = before, behind = false;
             continue;
         }
+        if (st->cmd == CMD_FOG) {
+            fog_over(&tiles, out, y0, y1 - y0, st, &f->fogs[st->fog]);
+            continue;
+        }
         if (st->cmd == CMD_CLEAR && behind) {  // only what shows
-            if (st->clear_colour) for (uint32_t k = 0; k < bytes / 2; k++) if (!out->keep[k]) out->colour[k] = st->clear_value;
+            if (st->clear_colour) for (uint32_t k = 0; k < bytes / 2; k++) if (!out->keep[k]) out->colour[k] = st->clear_value[(y0 + k / sgl_w) & 3][k % sgl_w & 3];
             continue;
         }
         if (st->cmd == CMD_CLEAR) {
             for (int y = y0 > st->sy0 ? y0 : st->sy0; y < y1 && y < st->sy1; y++) {
                 uint16_t *c = out->colour + (y - y0) * sgl_w, *z = out->depth + (y - y0) * sgl_w;
                 if (st->clear_depth) memset(z + st->sx0, 0, (st->sx1 - st->sx0) * 2);
-                if (st->clear_colour) for (int x = st->sx0; x < st->sx1; x++) c[x] = st->clear_value;
+                if (st->clear_colour) {
+                    const uint16_t* const four = st->clear_value[y & 3];
+                    int x = st->sx0;
+                    for (; x < st->sx1 && x & 3; x++) c[x] = four[x & 3];
+                    uint32_t two[2];
+                    memcpy(two, four, sizeof two);
+                    for (; x + 4 <= st->sx1; x += 4) ((uint32_t*)(c + x))[0] = two[0], ((uint32_t*)(c + x))[1] = two[1];
+                    for (; x < st->sx1; x++) c[x] = four[x & 3];
+                }
             }
             // Far again: far_ must go too, as hidden() asks it before it looks at old. Only a clear makes a depth farther.
             if (st->clear_depth) memset(&tiles, 0, sizeof tiles), memset(tiles.old, 1, sizeof tiles.old);
@@ -1331,7 +1454,7 @@ static uint32_t draw_band(const frame_t* f, int band, const band_t* out) {
             continue;
         }
         static uint32_t (*const draw[])(const frame_t*, const tri_t*, const state_t*, int, int, const band_t*) = {
-            draw_any, draw_world, draw_model, draw_alpha, draw_add, draw_lamp};
+            draw_any, draw_world, draw_model, draw_alpha, draw_add, draw_mist, draw_veil, draw_lamp};
         const uint32_t here = draw[st->kind](f, t, st, y0, y1, out);
         pixels += here;
 #ifdef SGL_PATHS

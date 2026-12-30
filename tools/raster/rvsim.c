@@ -232,6 +232,7 @@ static void vector(void) {
         else if (IS("vmin.s16")) r.h[k] = b.sh[k] < c.sh[k] ? b.sh[k] : c.sh[k];
         else if (IS("vmax.s16")) r.h[k] = b.sh[k] > c.sh[k] ? b.sh[k] : c.sh[k];
         else if (IS("vmin.u16")) r.h[k] = b.h[k] < c.h[k] ? b.h[k] : c.h[k];
+        else if (IS("vmax.u16")) r.h[k] = b.h[k] > c.h[k] ? b.h[k] : c.h[k];
         else if (IS("vcmp.gt.u16")) r.h[k] = b.h[k] > c.h[k] ? 65535 : 0;
         else if (IS("andq")) r.h[k] = b.h[k] & c.h[k];
         else if (IS("orq")) r.h[k] = b.h[k] | c.h[k];

@@ -9,7 +9,7 @@
 #if SGL_PIE
 // Always, before the first picture: vec_light_p() has instructions that no other code here uses. The badge compares it with C
 // in 256 pieces; when they differ the picture stays right, and only the light is slower.
-int sgl_vector_light;
+int sgl_vector_light, sgl_vector_fog;
 void sgl_vec_light_test(void) {
     uint16_t t[16] __attribute__((aligned(16))), a[16] __attribute__((aligned(16))), b[16] __attribute__((aligned(16))), d[40];
     int32_t  ra[12] __attribute__((aligned(16))), rb[12], step[3];
@@ -31,9 +31,27 @@ void sgl_vec_light_test(void) {
             if (a[i] != b[i] && !bad++) printf("softgl: the vector light differs in run %d at %d: %04x, C %04x\n", run, i, a[i], b[i]);
         }
     }
-#undef NEXT
-    printf("softgl: vector light %s\n", bad ? "off" : "on");
     sgl_vector_light = !bad;
+    int wrong = 0;
+    for (int run = 0; run < 256; run++) {  // and the fog
+        uint16_t m[16] __attribute__((aligned(16))), dither[8] __attribute__((aligned(16))), k[12];
+        for (int i = 0; i < 16; i++) m[i] = run < 4 ? (run & 1) * 128 : NEXT % 129;
+        for (int i = 0; i < 8; i++) dither[i] = run < 8 ? (run & 4 ? 15 : 0) : NEXT & 15;
+        for (int i = 0; i < 40; i++) d[i] = (uint16_t)(run & 2 ? NEXT : 0xffff);
+        const int16_t colour[3] = {(int16_t)(run & 8 ? NEXT % 497 : 0), (int16_t)(run & 8 ? NEXT % 1009 : 1008), (int16_t)(NEXT % 497)};
+        const uint16_t* const at = d + run % 16;
+        for (int i = 0; i < 16; i++) t[i] = (uint16_t)NEXT;
+        if (vec_most_p(t, 0, 1) != vec_most_c(t, 0, 1) && !wrong++) printf("softgl: the vector unit's greatest differs\n");
+        vec_fog_k(k, colour);
+        vec_fog_p(a, m, at, k, dither, run & 4);
+        vec_fog_c(b, m, at, k, dither, run & 4);
+        for (int i = 0; i < (run & 4 ? 16 : 8); i++) {
+            if (a[i] != b[i] && !wrong++) printf("softgl: the vector fog differs in run %d at %d: %04x, C %04x\n", run, i, a[i], b[i]);
+        }
+    }
+    sgl_vector_fog = !wrong;
+#undef NEXT
+    printf("softgl: vector light %s, fog %s\n", bad ? "off" : "on", wrong ? "off" : "on");
 }
 #endif
 

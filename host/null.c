@@ -75,6 +75,7 @@ void lines_frame(int frame);
 extern int ef_frame;  // spots.c: from the start of play
 void spots_frame(void);
 int  ef_volume(int percent) { static int v = 50; if (percent >= 0) v = percent; return v; }
+_Bool views_frame(void);  // views.c
 _Bool host_playing(void) { return clc.state == CA_ACTIVE; }
 void host_start(void) { VM_Call(uivm, UI_SET_ACTIVE_MENU, UIMENU_NONE); Key_SetCatcher(0); }
 extern int r_shotLightsDrawn;  // tr_scene.c
@@ -83,7 +84,7 @@ void IN_Frame(void) {
     static const char *next, *cmd;
     static int tour = -1;  // EF_TOUR=<file>: the badge's run by itself, with its empty menus
     if (tour < 0) tour = ef_tour_read();
-    if (tour) rt_ui_frame(), ef_tour_frame(), ef_pad_frame(); else spots_frame();
+    if (tour) rt_ui_frame(), ef_tour_frame(), ef_pad_frame(); else if (!views_frame()) spots_frame();
     pose_frame();
     frame = ef_frame - 1;
     if (++frame == 1) next = getenv("EF_KEYS"), cmd = getenv("EF_CMD");

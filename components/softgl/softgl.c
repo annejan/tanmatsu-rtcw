@@ -58,6 +58,10 @@ static struct {
     float  alpha_ref;
     bool   blend, depth_test, depth_mask, alpha_test, cull, scissor_test, clip_plane, poly_offset;
     bool   colour_mask, behind;
+    bool   fog, fogged;  // fogged: this scene's sgl_fog() has been
+    int    fog_mode;
+    float  fog_colour[3], fog_density, fog_start, fog_end;
+    const fog_t* fog_now;  // of sgl_fog()
     float  offset_factor, offset_units;
     float  range0, range1;
     int    vp[4], sc[4];
@@ -141,6 +145,7 @@ static void enable(GLenum cap, bool on) {
         case GL_TEXTURE_2D: gl.tex_on[gl.unit] = on; break;
         case GL_CLIP_PLANE0: gl.clip_plane = on, lock.done = false; break;
         case GL_POLYGON_OFFSET_FILL: gl.poly_offset = on; break;
+        case GL_FOG: gl.fog = on; break;
         default: break;
     }
 }
@@ -153,6 +158,13 @@ static void g_DepthRange(GLclampd a, GLclampd b) { gl.range0 = (float)a, gl.rang
 static void g_AlphaFunc(GLenum f, GLclampf r) { gl.alpha_func = f, gl.alpha_ref = r; }
 static void g_CullFace(GLenum f) { gl.cull_face = f; }
 static void g_PolygonOffset(GLfloat f, GLfloat u) { gl.offset_factor = f, gl.offset_units = u; }
+static void g_Fogf(GLenum n, GLfloat v) {
+    if (n == GL_FOG_DENSITY) gl.fog_density = v;
+    if (n == GL_FOG_START) gl.fog_start = v;
+    if (n == GL_FOG_END) gl.fog_end = v;
+}
+static void g_Fogi(GLenum n, GLint v) { if (n == GL_FOG_MODE) gl.fog_mode = v; }
+static void g_Fogfv(GLenum n, const GLfloat* v) { if (n == GL_FOG_COLOR) memcpy(gl.fog_colour, v, sizeof gl.fog_colour); }
 static void g_ColorMask(GLboolean r, GLboolean g, GLboolean b, GLboolean a) { (void)a, gl.colour_mask = r || g || b; }
 static void g_Viewport(GLint x, GLint y, GLsizei w, GLsizei h) {
     gl.vp[0] = x, gl.vp[1] = y, gl.vp[2] = w, gl.vp[3] = h, lock.done = false;
@@ -566,6 +578,7 @@ static bool state_of(state_t* s, bool tc0, bool tc1) {
             default: s->env1 = !s->t1.mipped && s->t1.clamp && s->t1.fmt == FMT_565 ? ENV_LIGHTMAP : ENV_MODULATE;
         }
     }
+    if (s->tex0 && s->t0.fmt == FMT_FOG && s->blend != BL_ALPHA) return false;
     s->opaque = s->blend == BL_OPAQUE && s->atest == AT_NONE && s->ztest && s->zwrite && !s->zequal;
     return true;
 }
@@ -602,6 +615,62 @@ static bool bands_of(const state_t* s, const pos_t* a, const pos_t* b, const pos
     if (hi - lo < 1.f && lo > 0.f && (int)(lo + .49f) == (int)(hi + .51f)) return false;  // between two columns'
     *b0 = y0 / SGL_BAND_ROWS, *b1 = (y1 - 1) / SGL_BAND_ROWS;
     return true;
+}
+
+// --- fog by distance --------------------------------------------------------
+
+// The middle colour of a texture, 0..255, at least 32.
+static void middle(const tex_t* t, int c[3]) {
+    int l = t->levels - 1;
+    if (l < t->packed) l = t->packed;  // cannot be, as the small levels are not packed
+    const uint32_t n = (1u << (t->lw > l ? t->lw - l : 0)) << (t->lh > l ? t->lh - l : 0), step = n > 16 ? n / 16 + 1 : 1;
+    const uint16_t* p = t->data + sgl_offset(t, l);
+    uint32_t sum[3] = {0}, all = 0;
+    for (uint32_t i = 0; i < n; i += step) {
+        const uint32_t v = p[i], w = t->fmt == FMT_4444 ? v & 15 : 1;
+        if (t->fmt == FMT_4444) sum[0] += (v >> 12) * 17 * w, sum[1] += (v >> 8 & 15) * 17 * w, sum[2] += (v >> 4 & 15) * 17 * w;
+        else sum[0] += (v >> 11) * 33 >> 2, sum[1] += (v >> 5 & 63) * 65 >> 4, sum[2] += (v & 31) * 33 >> 2;
+        all += w;
+    }
+    for (int i = 0; i < 3; i++) c[i] = all ? (int)(sum[i] / all) : 255, c[i] = c[i] < 32 ? 32 : c[i];
+}
+
+// Fog on what shows its background: the corners' colours change. What adds light or takes it gets weaker. What covers takes the fog's
+// colour as well: as the texture is multiplied with it later, by way of the texture's middle colour. That is good for thin fog; in thick
+// fog the surface is drawn as it is and then once more as a veil of the fog's colour.
+typedef struct { bool on, veil; int to[3]; } haze_t;
+#define THICK 2000  // how much of it, of 128, times its brightest colour, of 255: a dark fog hides the difference
+static haze_t haze_of(const state_t* s) {
+    haze_t h = {gl.fog && gl.fogged && gl.fog_now && s->zscale < 16.f, false, {0, 0, 0}};
+    int    full[3] = {0, 0, 0};
+    if (!h.on) return h;
+    switch (s->blend) {
+        case BL_OPAQUE: case BL_ALPHA: case BL_UNDER: for (int i = 0; i < 3; i++) full[i] = (int)(gl.fog_colour[i] * 255.f); break;
+        case BL_FILTER: full[0] = full[1] = full[2] = 255; break;
+        case BL_TWICE: full[0] = full[1] = full[2] = 128; break;
+        case BL_GLOSS: case BL_GENERIC: h.on = false; return h;
+        default: return h;
+    }
+    int c[3] = {255, 255, 255};
+    if (s->tex0 && s->t0.fmt != FMT_FOG) middle(&s->t0, c);
+    for (int i = 0; i < 3; i++) h.to[i] = full[i] * 255 / c[i];
+    return h;
+}
+static inline int fog_depth(float iw) {  // as raster.c's depth16()
+    const union { float f; uint32_t u; } v = {iw};
+    const int32_t d = (int32_t)(v.u - ((127u - 14u) << 23)) >> 11;
+    return d < 0 ? 0 : d > 0xffff ? 0xffff : d;
+}
+static uint32_t hazed(const haze_t* h, uint32_t rgba, float iw) {
+    const int m = gl.fog_now->part[fog_depth(iw) >> SGL_FOG_SHIFT];
+    if (h->veil) return (uint32_t)h->to[0] | (uint32_t)h->to[1] << 8 | (uint32_t)h->to[2] << 16 | ((rgba >> 24) * m >> 7) << 24;
+    if (!m) return rgba;
+    uint32_t o = rgba & 0xff000000u;
+    for (int i = 0; i < 3; i++) {
+        const int c = ((int)(rgba >> i * 8 & 255) * (128 - m) + h->to[i] * m) >> 7;
+        o |= (uint32_t)(c > 255 ? 255 : c) << i * 8;
+    }
+    return o;
 }
 
 static void add_tri(const state_t* s, int state, unsigned a, unsigned b, unsigned c, int b0, int b1) {
@@ -705,7 +774,7 @@ static inline bool culled(float area) {
 }
 
 // The arrays of the draw call in hand.
-typedef struct { const uint8_t *t0, *t1, *col; int st0, st1, cst; bool one; } arrays_t;
+typedef struct { const uint8_t *t0, *t1, *col; int st0, st1, cst; bool one; haze_t haze; } arrays_t;
 
 static void corner(uint32_t at, const pos_t* p, float s, float t, uint32_t rgba, const float* st1, const state_t* st) {
     cur->pos[at]  = *p;
@@ -752,6 +821,7 @@ static void clip_tri(const state_t* s, int si, const unsigned v[3], const arrays
     for (int i = 0; i < n; i++) {
         uint32_t rgba = 0;
         for (int k = 0; k < 4; k++) rgba |= (uint32_t)(r[i].col[k] + .5f) << (k * 8);
+        if (in->haze.on) rgba = hazed(&in->haze, rgba, p[i].iw);
         corner(at + i, &p[i], r[i].s, r[i].t, rgba, in->one ? &r[i].s1 : NULL, s);
     }
     cur->nverts += n;
@@ -800,6 +870,14 @@ static void look(const state_t* s, int count, GLenum type, const void* indices) 
     seen.count = q - seen.tri;
 }
 
+static void add(const state_t* like, arrays_t in);
+static bool thick(int verts) {
+    const int least = (int)(THICK / (max3(gl.fog_colour[0], gl.fog_colour[1], gl.fog_colour[2]) * 255.f + 1.f));
+    if (least > 128) return false;
+    for (int i = 0; i < verts; i++) if (!(out[i] & OUT_N) && gl.fog_now->part[fog_depth(flat[i].iw) >> SGL_FOG_SHIFT] >= least) return true;
+    return false;
+}
+
 // Only the corners of triangles that may show go to the picture's list: half of a level's faces look away.
 static void draw(int count, GLenum type, const void* indices, int verts, bool colour_array, const uint8_t* tptr0, int tst0,
                  const uint8_t* tptr1, int tst1, const uint8_t* cptr, int cst) {
@@ -807,18 +885,37 @@ static void draw(int count, GLenum type, const void* indices, int verts, bool co
     if (!cur || !state_of(&s, tptr0 != NULL, tptr1 != NULL)) {
         return;
     }
-    const arrays_t in = {tptr0, tptr1, colour_array ? cptr : NULL, tst0, tst1, cst, s.env1 != ENV_OFF};
-    s.first = cur->nverts, s.attr1 = cur->nattr1;
-    if ((!lock.done && !transform(verts)) || !add_state(&s)) {
+    arrays_t in = {tptr0, tptr1, colour_array ? cptr : NULL, tst0, tst1, cst, s.env1 != ENV_OFF, haze_of(&s)};
+    if (!lock.done && !transform(verts)) {
         sgl_stats.dropped += count / 3;
         return;
     }
     look(&s, count, type, indices);
-    memset(place, 0, verts * sizeof place[0]);
+    if (in.haze.on && s.blend == BL_ALPHA && s.atest == AT_NONE && s.env1 == ENV_OFF && !s.zwrite && s.tex0 && s.t0.fmt != FMT_FOG && thick(verts)) {
+        in.haze.on = false;
+        add(&s, in);
+        in.haze.on = in.haze.veil = s.veil = true;
+        for (int i = 0; i < 3; i++) in.haze.to[i] = (int)(gl.fog_colour[i] * 255.f + .5f);
+    }
+    add(&s, in);
+}
+
+static void add(const state_t* like, arrays_t in) {
+    state_t s = *like;
+    s.first = cur->nverts, s.attr1 = cur->nattr1;
+    if (!add_state(&s)) {
+        sgl_stats.dropped += seen.count;
+        return;
+    }
+    memset(place, 0, lock.count * sizeof place[0]);
     const int si = cur->nstates - 1;
     const uint32_t before = cur->ntris;
     for (int i = 0; i < seen.count; i++) {
         const seen_t* q = &seen.tri[i];
+        if (s.t0.fmt == FMT_FOG && s.tex0) {  // no way through the fog, or above it, at all three corners
+            const float *a = (const float*)(in.t0 + q->v[0] * in.st0), *b = (const float*)(in.t0 + q->v[1] * in.st0), *c = (const float*)(in.t0 + q->v[2] * in.st0);
+            if (max3(a[0], b[0], c[0]) <= 1.f / 512 || max3(a[1], b[1], c[1]) <= 1.f / 32) continue;
+        }
         if (q->b1 == 255) {
             clip_tri(&s, si, (const unsigned[3]){q->v[0], q->v[1], q->v[2]}, &in);
             continue;
@@ -829,7 +926,8 @@ static void draw(int count, GLenum type, const void* indices, int verts, bool co
             const unsigned n = q->v[k];
             if (!place[n]) {
                 const float* t = in.t0 ? (const float*)(in.t0 + n * in.st0) : NULL;
-                corner(cur->nverts, &flat[n], t ? t[0] : 0.f, t ? t[1] : 0.f, in.col ? *(const uint32_t*)(in.col + n * in.cst) : gl.colour,
+                const uint32_t c = in.col ? *(const uint32_t*)(in.col + n * in.cst) : gl.colour;
+                corner(cur->nverts, &flat[n], t ? t[0] : 0.f, t ? t[1] : 0.f, in.haze.on ? hazed(&in.haze, c, flat[n].iw) : c,
                        in.one ? (const float*)(in.t1 + n * in.st1) : NULL, &s);
                 place[n] = (uint16_t)(++cur->nverts - s.first);
             }
@@ -921,7 +1019,74 @@ void sgl_behind(bool on) {
     gl.behind = on;
 }
 
+// In sixteenths of a step of the picture's colours.
+static void fog_colour(int16_t to[3], const float from[3]) {
+    for (int k = 0; k < 3; k++) {
+        const float c = from[k] < 0.f ? 0.f : from[k] > 1.f ? 1.f : from[k];
+        to[k] = (int16_t)(c * (k == 1 ? 1008.f : 496.f) + .5f);
+    }
+}
+// The table for the fog that is set now, or for the sky at a distance; NULL: no more in this picture.
+static const fog_t* fog_table(float sky, int* which) {
+    fog_t want;
+    memset(&want.of, 0, sizeof want.of);
+    memcpy(want.of.colour, gl.fog_colour, sizeof want.of.colour);
+    want.of.mode = gl.fog_mode, want.of.sky = sky;
+    if (gl.fog_mode == GL_LINEAR) want.of.start = gl.fog_start, want.of.end = gl.fog_end;
+    else want.of.density = gl.fog_density;
+    int i = 0;
+    while (i < MAX_FOGS && memcmp(&cur->fogs[i].of, &want.of, sizeof want.of)) i++;
+    if (i == MAX_FOGS) {
+        for (i = 0; i < MAX_FOGS && cur->fogs_used >> i & 1; i++) {}
+        if (i == MAX_FOGS) return NULL;
+        fog_t* f = &cur->fogs[i];
+        f->of = want.of;
+        fog_colour(f->colour, gl.fog_colour);
+        for (int d = 0; d < SGL_FOG_STEPS; d++) {
+            // The distance in the middle of the step; 0 is the far end or the sky.
+            const union { uint32_t u; float f; } iw = {((uint32_t)d << (11 + SGL_FOG_SHIFT)) + (1u << (10 + SGL_FOG_SHIFT)) + ((127u - 14u) << 23)};
+            const float z = sky > 0.f ? (d ? 0.f : sky) : 1.f / iw.f;
+            float       part = 0.f;
+            if (z > 0.f && gl.fog_mode == GL_LINEAR) part = gl.fog_end > gl.fog_start ? (z - gl.fog_start) / (gl.fog_end - gl.fog_start) : 1.f;
+            else if (z > 0.f) part = 1.f - expf(gl.fog_mode == GL_EXP2 ? -gl.fog_density * gl.fog_density * z * z : -gl.fog_density * z);
+            if (!d && sky <= 0.f) part = 0.f;  // nothing is there
+            f->part[d] = (uint8_t)(part <= 0.f ? 0.f : part >= 1.f ? 128.f : part * 128.f + .5f);
+        }
+    }
+    cur->fogs_used |= 1u << i, *which = i;
+    return &cur->fogs[i];
+}
+static bool fog_command(float sky) {
+    int which;
+    if (!cur || !gl.fog) return false;
+    const fog_t* f = fog_table(sky, &which);
+    if (!f) return false;
+    state_t s;
+    memset(&s, 0, sizeof s);
+    s.cmd = CMD_FOG, s.fog = (uint8_t)which;
+    scissor_of(&s);
+    if (s.sx0 < s.sx1 && s.sy0 < s.sy1) add_command(&s);
+    if (sky <= 0.f) gl.fog_now = f;
+    return true;
+}
+void sgl_fog(void) { if (!gl.fogged) gl.fogged = fog_command(0.f); }
+void sgl_fog_sky(float distance) { fog_command(distance); }
+
+void sgl_fog_curve(const float* curve, int n) {
+    tex_t* t = bound(gl.unit);
+    if (!t) return;
+    sgl_finish();
+    free_data(t);
+    t->data = sgl_plat_alloc(SGL_CURVE + 2);
+    if (!t->data) return;
+    *t = (tex_t){.fmt = FMT_FOG, .levels = 1, .clamp = true, .edge = 2, .bytes = SGL_CURVE + 2, .data = t->data};
+    sgl_stats.tex_bytes += t->bytes;
+    uint8_t* to = (uint8_t*)t->data;
+    for (int i = 0; i <= SGL_CURVE; i++) to[i] = (uint8_t)(curve[i * (n - 1) / SGL_CURVE] * 128.f + .5f);
+}
+
 static void g_Clear(GLbitfield mask) {
+    if (mask & GL_DEPTH_BUFFER_BIT) gl.fogged = false;  // another scene
     state_t s;
     memset(&s, 0, sizeof s);
     s.cmd = CMD_CLEAR;
@@ -929,8 +1094,11 @@ static void g_Clear(GLbitfield mask) {
     s.clear_colour = (mask & GL_COLOR_BUFFER_BIT) && gl.colour_mask;
     s.clear_depth  = mask & GL_DEPTH_BUFFER_BIT;
     if (!cur || (!s.clear_colour && !s.clear_depth) || s.sx0 >= s.sx1 || s.sy0 >= s.sy1) return;
-    const uint32_t c = colour4(gl.clear[0], gl.clear[1], gl.clear[2], 1.f);
-    s.clear_value = (c & 0xf8) << 8 | (c >> 5 & 0x7e0) | (c >> 19 & 0x1f);
+    if (s.clear_colour) {
+        int16_t c[3];
+        fog_colour(c, gl.clear);
+        for (int y = 0; y < 4; y++) sgl_dithered(s.clear_value[y], c, y);
+    }
     add_command(&s);
 }
 
@@ -940,6 +1108,7 @@ static void start_frame(frame_t* f) {
     f->ntris = f->nverts = f->nattr1 = f->nstates = f->nrefs = 0;
     memset(f->count, 0, sizeof f->count);
     f->load = f->thumb = false;
+    f->fogs_used = 0, gl.fogged = false, gl.fog_now = NULL;
     lock.done = false;
 }
 
@@ -1121,7 +1290,7 @@ void* sgl_proc(const char* name) {
         G(TexSubImage2D), G(Viewport), G(AlphaFunc), G(Color4f), G(ColorPointer), G(DisableClientState),
         G(EnableClientState), G(LoadIdentity), G(LoadMatrixf), G(MatrixMode), G(PopMatrix), G(PushMatrix),
         G(TexCoordPointer), G(TexEnvf), G(Translatef), G(VertexPointer), G(DepthRange), G(Begin), G(ClipPlane), G(Color3f),
-        G(Color4ubv), G(End), G(Ortho), G(TexCoord2f), G(TexCoord2fv), G(Vertex2f), G(Vertex3f), G(Vertex3fv),
+        G(Color4ubv), G(End), G(Fogf), G(Fogfv), G(Fogi), G(Ortho), G(TexCoord2f), G(TexCoord2fv), G(Vertex2f), G(Vertex3f), G(Vertex3fv),
         {"glActiveTextureARB", (void*)g_ActiveTexture}, {"glClientActiveTextureARB", (void*)g_ClientActiveTexture},
         {"glMultiTexCoord2fARB", (void*)n_eff}, {"glLockArraysEXT", (void*)g_LockArrays},
         {"glUnlockArraysEXT", (void*)g_UnlockArrays},
@@ -1161,12 +1330,13 @@ bool sgl_init(int width, int height) {
             f->tris = sgl_plat_alloc(MAX_TRIS * sizeof(tri_t)), f->pos = sgl_plat_alloc(MAX_VERTS * sizeof(pos_t));
             f->attr = sgl_plat_alloc(MAX_VERTS * sizeof(attr_t)), f->attr1 = sgl_plat_alloc(MAX_ATTR1 * sizeof(attr1_t));
             f->states = sgl_plat_alloc(MAX_STATES * sizeof(state_t)), f->refs = sgl_plat_alloc(MAX_REFS * 2);
-            f->next = sgl_plat_alloc(MAX_TRIS * 2);
+            f->next = sgl_plat_alloc(MAX_TRIS * 2), f->fogs = sgl_plat_alloc(MAX_FOGS * sizeof(fog_t));
+            if (f->fogs) memset(f->fogs, 0xff, MAX_FOGS * sizeof(fog_t));  // no fog has such numbers
             bands[i].colour = sgl_plat_alloc_fast(SGL_BAND_ROWS * SGL_MAX_W * 2);
             bands[i].depth  = sgl_plat_alloc_fast(SGL_BAND_ROWS * SGL_MAX_W * 2);
             bands[i].keep   = sgl_plat_alloc_fast(SGL_BAND_ROWS * SGL_MAX_W * 2);
         }
-        if (!f->tris || !f->pos || !f->attr || !f->attr1 || !f->states || !f->refs || !f->next || !bands[i].colour || !bands[i].depth || !bands[i].keep) {
+        if (!f->tris || !f->pos || !f->attr || !f->attr1 || !f->states || !f->refs || !f->next || !f->fogs || !bands[i].colour || !bands[i].depth || !bands[i].keep) {
             return false;
         }
         start_frame(f);

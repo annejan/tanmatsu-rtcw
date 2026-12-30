@@ -8,7 +8,8 @@
 #define PACKED_LEVELS 6
 #define MAX_BANDS  ((SGL_MAX_H + SGL_BAND_ROWS - 1) / SGL_BAND_ROWS)
 
-enum { FMT_NONE, FMT_565, FMT_4444 };
+enum { FMT_NONE, FMT_565, FMT_4444, FMT_FOG };  // FMT_FOG: SGL_CURVE + 1 bytes, see sgl_fog_curve()
+#define SGL_CURVE 256
 
 typedef struct {
     uint8_t  fmt, lw, lh, levels;  // log2 of the size of level 0
@@ -55,7 +56,7 @@ typedef struct { uint16_t v[3], state; uint8_t band0, band1, near, barrier; } tr
 enum { BL_OPAQUE, BL_ALPHA, BL_ADD, BL_FILTER, BL_DARK, BL_LIGHT, BL_TWICE, BL_GLOSS, BL_UNDER, BL_SCREEN, BL_MIST, BL_SHINE, BL_COAT, BL_GENERIC };
 enum { AT_NONE, AT_GT0, AT_LT80, AT_GE80 };
 enum { ENV_OFF, ENV_LIGHTMAP, ENV_MODULATE, ENV_ADD, ENV_REPLACE, ENV_DECAL };
-enum { CMD_TRIS, CMD_CLEAR, CMD_BEHIND, CMD_FRONT };  // the last two: see sgl_behind()
+enum { CMD_TRIS, CMD_CLEAR, CMD_BEHIND, CMD_FRONT, CMD_FOG };  // BEHIND, FRONT: see sgl_behind()
 
 typedef struct {
     uint8_t  cmd, blend, atest, env1;
@@ -64,7 +65,9 @@ typedef struct {
     bool     ztest, zequal, zwrite;
     bool     opaque;  // hides what is behind it: may be drawn out of turn
     bool     clear_colour, clear_depth;
-    uint16_t clear_value;
+    uint16_t clear_value[4][4];  // dithered, as the fog is that ends in this colour
+    uint8_t  fog;     // CMD_FOG: which of the picture's
+    bool     veil;    // the shape of the texture, by its alpha, in the corners' colour: the fog in front of a see-through surface
     int16_t  sx0, sy0, sx1, sy1;  // scissor, y down, x1 and y1 not included
     float    zscale;              // depth = zscale / w; 0: the far end
     const tex_t *tex0, *tex1;
@@ -78,6 +81,16 @@ typedef struct {
 #define MAX_STATES 800
 #define MAX_REFS 16000
 
+// Fog by distance: how much of it, 0 to 128, for the depth of a pixel without its last bits.
+#define SGL_FOG_SHIFT 6
+#define SGL_FOG_STEPS (65536 >> SGL_FOG_SHIFT)
+#define MAX_FOGS 4
+typedef struct {
+    struct { float colour[3], density, start, end, sky; int mode; } of;  // what the table was made of
+    int16_t colour[3];  // as vec_fog() wants it
+    uint8_t part[SGL_FOG_STEPS];
+} fog_t;
+
 typedef struct {
     tri_t*   tris;
     pos_t*   pos;
@@ -85,6 +98,8 @@ typedef struct {
     attr1_t* attr1;
     state_t* states;
     uint16_t* refs;  // triangle numbers, band after band
+    fog_t*    fogs;  // MAX_FOGS; they stay from picture to picture
+    uint32_t  fogs_used;  // bits: by this picture
     uint16_t* next;  // for the order of the opaque triangles
     uint32_t ntris, nverts, nattr1, nstates, nrefs;
     uint32_t count[MAX_BANDS], first[MAX_BANDS + 1];
@@ -103,4 +118,5 @@ extern int sgl_w, sgl_h;
 
 void sgl_bin(frame_t* f);
 int  sgl_kind_of(const state_t* s);
+void sgl_dithered(uint16_t to[4], const int16_t colour[3], int y);  // four pixels of one colour in a row
 uint32_t sgl_draw_band(const frame_t* f, int band, const band_t* b);  // returns pixels written

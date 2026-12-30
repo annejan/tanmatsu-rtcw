@@ -59,6 +59,15 @@ static inline uint16_t vec_least_c(const uint16_t* z, int pitch, int rows) {
     return m;
 }
 
+// And the greatest.
+static inline uint16_t vec_most_c(const uint16_t* z, int pitch, int rows) {
+    uint16_t m = 0;
+    for (int y = 0; y < rows; y++, z += pitch) {
+        for (int x = 0; x < 16; x++) if (z[x] > m) m = z[x];
+    }
+    return m;
+}
+
 // 4444 times one light over the picture. k: see vec_alpha_k().
 static inline void vec_alpha_c(uint16_t* out, const uint16_t* t, const uint16_t* d, const uint16_t* k, int two) {
     for (int i = 0; i < (two ? 16 : 8); i++) {
@@ -79,6 +88,20 @@ static inline void vec_alpha_k(uint16_t k[12], int r, int g, int b, int a) {
     k[0] = 0xf000, k[1] = (uint16_t)(r * 17476 >> 8), k[2] = 0x0f00, k[3] = (uint16_t)(g * 8734 >> 8);
     k[4] = 0x00f0, k[5] = (uint16_t)(b * 2184 >> 8), k[6] = 0x000f, k[7] = (uint16_t)((a * 34953 + 255) >> 8);
     k[8] = 0x1f, k[9] = 0x7e0, k[10] = 32, k[11] = 0xf800;
+}
+
+// Fog over the picture: m of 128 parts of the colour f, for each pixel. dither: 0 to 15 for each, as five bits show steps. Colours are
+// in sixteenths of a step here. k: see vec_fog_k().
+static inline void vec_fog_c(uint16_t* out, const uint16_t* m, const uint16_t* d, const uint16_t* k, const uint16_t* dither, int two) {
+    for (int i = 0; i < (two ? 16 : 8); i++) {
+        const int r = (d[i] & 0xf800) >> 7, g = (d[i] & 0x7e0) >> 1, b = (d[i] & 31) << 4, q = dither[i & 7];
+        const int r1 = r + (((int16_t)k[2] - r) * m[i] >> 7) + q, g1 = g + (((int16_t)k[6] - g) * m[i] >> 7) + q, b1 = b + (((int16_t)k[10] - b) * m[i] >> 7) + q;
+        out[i] = (uint16_t)((r1 << 7 & 0xf800) | (g1 << 1 & 0x7e0) | b1 >> 4);
+    }
+}
+static inline void vec_fog_k(uint16_t k[12], const int16_t colour[3]) {
+    k[0] = 0xf800, k[1] = 1, k[2] = (uint16_t)colour[0], k[3] = 16384, k[4] = 0x7e0, k[5] = 64, k[6] = (uint16_t)colour[1], k[7] = 256;
+    k[8] = 0x1f, k[9] = 2048, k[10] = (uint16_t)colour[2], k[11] = 8;
 }
 
 #if SGL_PIE
@@ -186,6 +209,23 @@ static inline __attribute__((always_inline)) void vec_light_p(uint16_t* out, con
 #undef LIGHT8
 #undef RAMP
 }
+static inline __attribute__((always_inline)) void vec_fog_p(uint16_t* out, const uint16_t* m, const uint16_t* d, const uint16_t* k, const uint16_t* dither, int two) {
+#define ONE(last)                                                                                \
+    "esp.vldbc.16.ip q7, %[k], 2\n esp.andq q4, q0, q7\n esp.vldbc.16.ip q6, %[k], 2\n esp.vmul.u16 q4, q4, q6\n" \
+    "esp.vldbc.16.ip q6, %[k], 2\n esp.vsub.s16 q5, q6, q4\n esp.vmul.s16 q5, q5, q1\n esp.vadd.s16 q4, q4, q5\n esp.vadd.s16 q4, q4, q2\n" \
+    "esp.vldbc.16.ip q6, %[k], " last "\n esp.vmul.u16 q4, q4, q6\n esp.andq q4, q4, q7\n"
+#define FOG8                                                                                     \
+    "esp.vld.128.ip q1, %[m], 16\n"                                                             \
+    "esp.ld.128.usar.ip q5, %[d], 16\n esp.vld.128.ip q6, %[d], 0\n esp.src.q q0, q5, q6\n"        \
+    ONE("2") "esp.orq q3, q4, q4\n" ONE("2") "esp.orq q3, q3, q4\n" ONE("-22") "esp.orq q3, q3, q4\n" \
+    "esp.vst.128.ip q3, %[out], 16\n"
+    __asm__ volatile(
+        "esp.movx.w.sar %[sar]\n esp.vld.128.ip q2, %[dither], 0\n"
+        FOG8 "beqz %[two], 1f\n" FOG8 "1:\n"
+        : [out] "+cr"(out), [m] "+cr"(m), [d] "+cr"(d), [k] "+cr"(k), [dither] "+cr"(dither) : [sar] "cr"(7), [two] "r"(two) : "memory");
+#undef FOG8
+#undef ONE
+}
 static inline __attribute__((always_inline)) uint16_t vec_least_p(const uint16_t* z, int pitch, int rows) {
     uint16_t  m[8] __attribute__((aligned(16)));
     uint16_t* at = m;
@@ -201,6 +241,21 @@ static inline __attribute__((always_inline)) uint16_t vec_least_p(const uint16_t
     for (int i = 1; i < 8; i++) if (m[i] < least) least = m[i];
     return least;
 }
+static inline __attribute__((always_inline)) uint16_t vec_most_p(const uint16_t* z, int pitch, int rows) {
+    uint16_t  m[8] __attribute__((aligned(16)));
+    uint16_t* at = m;
+    __asm__ volatile(
+        "esp.vld.128.ip q0, %[z], 16\n esp.vld.128.ip q1, %[z], 0\n"
+        "j 2f\n"
+        "1: esp.vld.128.ip q2, %[z], 16\n esp.vld.128.ip q3, %[z], 0\n"
+        "esp.vmax.u16 q0, q0, q2\n esp.vmax.u16 q1, q1, q3\n"
+        "2: add %[z], %[z], %[step]\n addi %[rows], %[rows], -1\n bnez %[rows], 1b\n"
+        "esp.vmax.u16 q0, q0, q1\n esp.vst.128.ip q0, %[at], 0\n"
+        : [z] "+cr"(z), [at] "+cr"(at), [rows] "+r"(rows) : [step] "r"(pitch * 2 - 16) : "memory");
+    uint16_t most = m[0];
+    for (int i = 1; i < 8; i++) if (m[i] > most) most = m[i];
+    return most;
+}
 #define vec_least vec_least_p
 #define vec_lit   vec_lit_p
 #define vec_add   vec_add_p
@@ -213,11 +268,20 @@ static inline __attribute__((always_inline)) uint16_t vec_least_p(const uint16_t
 #endif
 
 #if SGL_PIE
-extern int sgl_vector_light;  // vec_test.c: the badge gives the same as C
+extern int sgl_vector_light, sgl_vector_fog;  // vec_test.c: the badge gives the same as C
 static inline __attribute__((always_inline)) void vec_light(uint16_t* out, const uint16_t* t, const uint16_t* d, int32_t* ramp, const int32_t* step, int two) {
     if (sgl_vector_light) vec_light_p(out, t, d, ramp, step, two);
     else vec_light_c(out, t, d, ramp, step, two);
 }
+static inline __attribute__((always_inline)) void vec_fog(uint16_t* out, const uint16_t* m, const uint16_t* d, const uint16_t* k, const uint16_t* dither, int two) {
+    if (sgl_vector_fog) vec_fog_p(out, m, d, k, dither, two);
+    else vec_fog_c(out, m, d, k, dither, two);
+}
+static inline __attribute__((always_inline)) uint16_t vec_most(const uint16_t* z, int pitch, int rows) {
+    return sgl_vector_fog ? vec_most_p(z, pitch, rows) : vec_most_c(z, pitch, rows);
+}
 #else
 #define vec_light vec_light_c
+#define vec_most  vec_most_c
+#define vec_fog   vec_fog_c
 #endif
