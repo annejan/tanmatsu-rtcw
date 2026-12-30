@@ -27,7 +27,6 @@
 #include "bsp/rtc.h"
 #include "bsp/storage.h"
 #include "esp_app_desc.h"
-#include "esp_attr.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_system.h"
@@ -39,12 +38,12 @@
 void   ef_heap_start(void);
 size_t ef_heap_free_now(bool least);
 #include "softgl.h"
-#include "start.h"
 #include "tpk_audio.h"
 #include "tpk_crashlog.h"
 #include "tpk_display.h"
 #include "tpk_profiler.h"
 #include "tpk_sdlog.h"
+#include "tpk_start.h"
 
 static char const TAG[] = "rtcw";
 
@@ -54,17 +53,24 @@ static char const TAG[] = "rtcw";
 // The engine's stack, in PSRAM: it was written for a PC's 8 MB.
 #define ENGINE_STACK (512 * 1024)
 
+// Limits of the start's long steps, three to four times what was measured on
+// the badge: 8.5 s from the engine's start to its first picture, with the packs,
+// the sound and the renderer in it. The other steps have the port kit's 20 s.
+#define PACKS_SECONDS 30
+
 static atomic_uint frames_done;
 
 void ef_frame_done(void) {
-    atomic_fetch_add(&frames_done, 1);
+    if (atomic_fetch_add(&frames_done, 1) == 0) {
+        tpk_start_done();  // the first picture: from here on the stall detector looks, also while a level loads
+    }
     tpk_crashlog_progress();
 }
 
 static esp_err_t mount_sd_card(void) {
     esp_err_t err = ESP_FAIL;
     for (int attempt = 0; attempt < 3; attempt++) {
-        ef_start_step(EF_STEP_CARD);
+        tpk_start_step("card");
         // The engine keeps nine pak files open and opens one again for each
         // file it streams; the default mount allows 10 files. Never format.
         err = bsp_storage_mount_advanced(BSP_STORAGE_TYPE_SDCARD, SD_ROOT, 32, false);
@@ -190,8 +196,11 @@ void ef_fatal(const char* text) {
         ef_tour_end(shown[2]);  // nobody is there to press a key
     }
     shown[n++] = "Press any key to go back.";
+    tpk_start_step("message");  // these do nothing when the start is over
     show_message(shown, n);
+    tpk_start_step_limit("question", 0);
     wait_for_key();
+    tpk_start_step("leaving");
     ef_leave();
 }
 
@@ -224,6 +233,7 @@ static void engine_task(void* arg) {
     ESP_LOGI(TAG, "Before the engine: PSRAM %u free, internal %u free", (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM),
              (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
     ef_heap_start();
+    tpk_start_step_limit("packs", PACKS_SECONDS);  // then ef_run() names "first picture"
     ef_run(line);
 }
 
@@ -313,26 +323,9 @@ static void heartbeat(void) {
 
 #endif
 
-// The stall detector restarts the app. The next start must only report that
-// and go to the launcher: a stall in the start would else go on for ever.
-#define STALLED 0x5a11ed03u
-static RTC_NOINIT_ATTR uint32_t stall_restart;
-
-static void on_restart(void) {
-    if (strcmp(pcTaskGetName(NULL), CONFIG_TPK_CRASHLOG_WATCH_TASK_NAME) == 0) stall_restart = STALLED;
-}
-
 void app_main(void) {
-    const bool hung    = ef_start_begin();
-    const bool stalled = stall_restart == STALLED;
-    const bool crashed = tpk_crashlog_pending() || hung || stalled;
-    stall_restart      = 0;
-    if (crashed) {
-        ef_start_reporting();
-    }
-    esp_register_shutdown_handler(on_restart);
-
-    ef_start_step(EF_STEP_SETTINGS);
+    const bool crashed = tpk_start_begin();
+    tpk_start_step("settings");
     esp_err_t res = nvs_flash_init();
     if (res == ESP_ERR_NVS_NO_FREE_PAGES || res == ESP_ERR_NVS_NEW_VERSION_FOUND) {
         nvs_flash_erase();
@@ -346,7 +339,7 @@ void app_main(void) {
                 .num_fbs                = 1,  // a second one costs 0.77 MB; tpk_display draws into the one right after a refresh
             },
     };
-    ef_start_step(EF_STEP_BADGE);
+    tpk_start_step("badge");
     res = bsp_device_initialize(&bsp_configuration);
     if (res != ESP_OK) {
         ESP_LOGE(TAG, "Failed to initialize the BSP: %s", esp_err_to_name(res));
@@ -356,7 +349,7 @@ void app_main(void) {
 
     bsp_rtc_update_time();  // the list of saved games is sorted by date
 
-    ef_start_step(EF_STEP_BADGE);  // the coprocessor may take 10 s for each answer
+    tpk_start_step("badge");  // the coprocessor may take 10 s for each answer
     bsp_radio_state_t radio = BSP_POWER_RADIO_STATE_OFF;
     bsp_power_get_radio_state(&radio);
     if (radio != BSP_POWER_RADIO_STATE_OFF) {
@@ -367,16 +360,11 @@ void app_main(void) {
         mkdir(DATA_DIR, 0777);
 #ifndef EF_RELEASE
         tpk_sdlog_start(DATA_DIR "/log.txt", DATA_DIR "/log.old.txt");
-#else
-        if (crashed) {
-            tpk_sdlog_start(DATA_DIR "/crash.txt", DATA_DIR "/crash.old.txt");
-            esp_log_level_set("*", ESP_LOG_WARN);
-        }
 #endif
     }
     esp_log_level_set("BADGE_HID_HOST", ESP_LOG_WARN);
 
-    ef_start_step(EF_STEP_REPORT);
+    tpk_start_step("report");
     const esp_app_desc_t* app = esp_app_get_description();
     char                  elf[17];
     esp_app_get_elf_sha256(elf, sizeof(elf));
@@ -385,12 +373,7 @@ void app_main(void) {
              (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
              (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
 
-    if (crashed) {
-        ESP_LOGW(TAG, "Wolfenstein %s, ELF %s, reports what ended its last start:", app->version, elf);
-    }
-    tpk_crashlog_report();
-    tpk_crashlog_report_stall();
-    ef_start_report();
+    tpk_crashlog_report_file(DATA_DIR "/crash.txt");
     tpk_sdlog_flush();
     if (crashed) {
         tpk_sdlog_stop();
@@ -411,10 +394,11 @@ void app_main(void) {
             "",
             "Press any key to go back.",
         };
-        ef_start_step(EF_STEP_ENGINE);
+        tpk_start_step("message");
         show_message(lines, sizeof(lines) / sizeof(lines[0]));
-        ef_start_step(EF_STEP_RUNNING);
+        tpk_start_step_limit("question", 0);  // the player may take any time
         wait_for_key();
+        tpk_start_step("leaving");
         ef_leave();
     }
 
@@ -436,7 +420,7 @@ void app_main(void) {
         tpk_audio_set_volume(0);  // a run by itself makes no sound
     }
 #endif
-    ef_start_step(EF_STEP_ENGINE);
+    tpk_start_step("engine");
     tpk_crashlog_watch();
     TaskHandle_t engine = NULL;
     if (xTaskCreatePinnedToCoreWithCaps(engine_task, "ef-engine", ENGINE_STACK, NULL, 5, &engine, 0,
@@ -444,7 +428,6 @@ void app_main(void) {
         ESP_LOGE(TAG, "No memory for the engine's task");
         ef_leave();
     }
-    ef_start_step(EF_STEP_RUNNING);
 #ifndef EF_RELEASE
     struct stat trigger;
     if (stat(PROFILE_TRIGGER, &trigger) == 0 && trigger.st_size > 0) {  // emptied: off

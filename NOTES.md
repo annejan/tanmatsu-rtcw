@@ -419,8 +419,18 @@ This is the drawing alone; the game's tick and the list of the picture come on t
 
 ### The start and what ends it
 
-`main/start.c` from tanmatsu-blakestone: each step of the start has a mark in RTC memory and a limit of 20 s. After a step that hangs, a crash, or a game that stands still for 60 s (the port kit's stall detector, which needs `CONFIG_FREERTOS_USE_TRACE_FACILITY` and was
-off in the release of 0.1.0), the next start only writes `/sd/rtcw/crash.txt` and goes to the launcher. Not tried on the badge here; the same code passed there in tanmatsu-blakestone.
+Port kit v0.3.0 (`tpk_start.h`): each step of the start has a name in RTC memory and a time limit. After a step that hangs, a crash, or a game that stands still for 60 s (the stall detector, which needs `CONFIG_FREERTOS_USE_TRACE_FACILITY` and was
+off in the release of 0.1.0), the next start only writes `/sd/rtcw/crash.txt` and goes to the launcher. The kit's entry point (`CONFIG_TPK_START_ENTRY`) took the place of our own `main/entry.c`.
+
+| Step | Limit | Measured on the badge (0.1.0's test builds) |
+|---|---|---|
+| `settings`, `badge` (twice), `card` (each try), `report` | 20 s, the kit's | 3.0 s all together, from the app's start to the first line of the log |
+| `engine`: its task, the input | 20 s | 0.1 s |
+| `packs`: `Com_Init()` with the packs, the sound and the renderer | 30 s | 8.5 s, to the first picture, with eight packs |
+| `first picture`: the menu, the film, or a level that `args.txt` names | 45 s | a level loads in 14.1 s at the most (`swf`) |
+| `message`, then `question`: no game data, or the engine gave up | 20 s, none | waits for the player |
+
+The first picture ends the start. A level that is chosen in the menu loads after that, under the eye of the stall detector: each line that the engine prints counts as progress. Not tried on the badge with this game; the kit's example passed there with a good start, a hang, a crash and a stall.
 
 ### Tests of 0.2 (all on the PC)
 
@@ -509,3 +519,5 @@ off in the release of 0.1.0), the next start only writes `/sd/rtcw/crash.txt` an
 - Let the sound be the clock of a film, and look how much sound the file brings with its first picture: that is the reserve for a slow card. Source: `cl_cin.c`, `CIN_RunCinematic()`. Badge: no. Belongs: audio.md.
 - Test the sound of a film by its place: write down what is heard, look for each second of it in the film's own sound, and for each picture in the film's pictures. The difference of the two is the fault that an ear would hear. Source: this file, "The film". Badge: no. Belongs: audio.md.
 - Look in the code where the original plays its film. The task said "New game"; it is the start of the program. Source: `common.c`, `Com_Init()`. Badge: no. Belongs: engines, id Tech 3.
+- A check that draws again without a shortcut must still keep up the tables that the shortcut kept, when something else reads them now. It told of faults in three levels that were its own. Source: `raster.c`, `SGL_CHECK` and `fog_over()`. Badge: no. Belongs: diagnostics.md.
+- Port kit v0.3.0's limits for the start: name the engine's own start and the first picture as steps, with three to four times the measured time, end the start at the first picture, and give the message that waits for a key no limit. The engine's way to give up (`Sys_Error`) waits for a key in the start too. Source: `main/main.c`, `ef_fatal()`. Badge: no. Belongs: port-kit.md.

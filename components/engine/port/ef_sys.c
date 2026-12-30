@@ -22,6 +22,7 @@
 #include "freertos/task.h"
 #include "ef_port.h"
 #include "tpk_crashlog.h"
+#include "tpk_start.h"
 #include "tpk_sdlog.h"
 
 #define install_path EF_BASE
@@ -231,6 +232,7 @@ void ef_run(const char* command_line) {
     Q_strncpyz(line, command_line, sizeof line);
     Com_Init(line);
     NET_Init();
+    tpk_start_step_limit("first picture", 45);  // the menu, the film, or a level from args.txt; a level took up to 14.1 s on the badge
     for (;;) {
         tpk_crashlog_progress();
         Com_Frame();

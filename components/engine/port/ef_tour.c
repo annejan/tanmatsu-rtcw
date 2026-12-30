@@ -18,7 +18,7 @@
 //
 // "point <row>" (the mouse to a row of the menu, from 0). "skip" (from now on ends each scene that begins by itself, "skip off": no longer), "weapon <number>" (asks until the player holds it; the clock waits).
 //
-// "map - <seconds> <watchdog>" starts no level: the run begins in the first menu, and the levels wait for their key.
+// "map - <seconds> <watchdog>" starts no level: the run begins in the first menu, and the levels wait for their key. Only as the first map of a file: after a level it does not leave that level.
 //
 // Pictures without the level on them are not measured. A line with BAD tells of what makes a result worthless.
 //
