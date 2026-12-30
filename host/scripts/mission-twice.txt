@@ -1,0 +1,96 @@
+map - 420 600
+400 choose New game
+550 key ENTER
+800 expect skill
+900 key ENTER
+1000 wait scene
+3000 key SPACE
+3100 wait start
+3200 key ENTER
+3300 wait scene
+5300 key SPACE
+5400 wait play
+6900 savegame slot1
+7500 remember
+7600 event endmap
+7700 wait gone
+7800 wait start
+7900 key ENTER
+8000 wait play
+8900 compare_items
+9000 expect escape2
+9100 memory escape2-1
+10600 remember
+10700 event endmap
+10800 wait gone
+10900 wait start
+11000 key ENTER
+11100 wait play
+12000 compare_items
+12100 expect tram
+12200 memory tram-1
+13700 loadgame slot1
+13800 wait gone
+13900 wait play
+15800 expect escape1
+15900 memory escape1-again-1
+16400 event endmap
+16500 wait gone
+16600 wait start
+16700 key ENTER
+16800 wait play
+17700 expect escape2
+17800 memory escape2-again-1
+19300 god
+19600 power
+20000 expect ingame
+20100 ui
+20200 choose End this game
+20450 key ENTER
+20700 choose Yes, to the first menu
+20950 key ENTER
+21200 wait menu
+21450 choose New game
+21700 expect main: New game
+21950 key ENTER
+22200 expect skill
+22300 key ENTER
+22400 wait scene
+24400 key SPACE
+24500 wait start
+24600 key ENTER
+24700 wait scene
+26700 key SPACE
+26800 wait play
+28300 savegame slot2
+28900 remember
+29000 event endmap
+29100 wait gone
+29200 wait start
+29300 key ENTER
+29400 wait play
+30300 compare_items
+30400 expect escape2
+30500 memory escape2-2
+32000 remember
+32100 event endmap
+32200 wait gone
+32300 wait start
+32400 key ENTER
+32500 wait play
+33400 compare_items
+33500 expect tram
+33600 memory tram-2
+35100 loadgame slot2
+35200 wait gone
+35300 wait play
+37200 expect escape1
+37300 memory escape1-again-2
+37800 event endmap
+37900 wait gone
+38000 wait start
+38100 key ENTER
+38200 wait play
+39100 expect escape2
+39200 memory escape2-again-2
+40700 god

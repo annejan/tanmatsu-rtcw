@@ -1,0 +1,25 @@
+/*
+ * SPDX-FileCopyrightText: 2026 Anne Jan Brouwer
+ * SPDX-License-Identifier: GPL-2.0-or-later
+ *
+ * What has its place in PSRAM but comes with the app: the busiest functions (functions.txt), and the variables of the two
+ * modules. fill_image.py puts the bytes in arrays in flash after the link; port/ef_psram.c and port/ef_modules.c copy them.
+ * The sections have to come before .flash.text: ESP-IDF links with --enable-non-contiguous-regions, and then the first
+ * output section that matches an input section gets it. After tanmatsu-quake3 components/quake3/hot.
+ */
+SECTIONS
+{
+    .ef_code ef_code_area :
+    {
+        _ef_code_start = ABSOLUTE(.);
+@EF_CODE_INPUT@
+        . = ALIGN(128);
+        _ef_code_end = ABSOLUTE(.);
+    }
+    .ef_data_game ef_data_game_area : { *(.efdata.game) . = ALIGN(4); _ef_data_game_end = ABSOLUTE(.); }
+    .ef_data_cgame ef_data_cgame_area : { *(.efdata.cgame) . = ALIGN(4); _ef_data_cgame_end = ABSOLUTE(.); }
+}
+INSERT BEFORE .flash.text;
+ASSERT(_ef_code_end - ef_code_area <= @EF_CODE_KB@ * 1024, "The functions for PSRAM do not fit: make EF_CODE_KB bigger")
+ASSERT(_ef_data_game_end - ef_data_game_area <= @EF_DATA_GAME_KB@ * 1024, "Make EF_DATA_GAME_KB bigger")
+ASSERT(_ef_data_cgame_end - ef_data_cgame_area <= @EF_DATA_CGAME_KB@ * 1024, "Make EF_DATA_CGAME_KB bigger")

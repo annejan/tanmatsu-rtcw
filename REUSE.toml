@@ -1,0 +1,37 @@
+version = 1
+
+# Files with a header of their own say their licence themselves; this file covers the rest. When more than one entry matches, the last one counts.
+# upstream/ and work/ (the engine with the game code) and the game's data are not in this repository. port-kit is another repository.
+
+[[annotations]]
+path = "**"
+precedence = "closest"
+SPDX-FileCopyrightText = "2026 Anne Jan Brouwer"
+SPDX-License-Identifier = "GPL-2.0-or-later"
+
+# Changes to the engine and the game code: https://github.com/iortcw/iortcw
+[[annotations]]
+path = "patches/**"
+precedence = "override"
+SPDX-FileCopyrightText = ["1999-2010 id Software LLC, a ZeniMax Media company", "the authors of ioquake3 and iortcw", "1992 Stichting Mathematisch Centrum, Amsterdam, The Netherlands (the ADPCM coder)", "2026 Anne Jan Brouwer"]
+SPDX-License-Identifier = "GPL-3.0-or-later AND LicenseRef-RTCW-SP-Additional-Terms AND LicenseRef-CWI"
+
+# SDL 2's headers
+[[annotations]]
+path = "components/softgl/sdl/**"
+precedence = "override"
+SPDX-FileCopyrightText = "1997-2025 Sam Lantinga"
+SPDX-License-Identifier = "Zlib"
+
+[[annotations]]
+path = "components/softgl/sdl/SDL_opengles2_khrplatform.h"
+precedence = "override"
+SPDX-FileCopyrightText = "2008-2018 The Khronos Group Inc."
+SPDX-License-Identifier = "MIT"
+
+# font8x8 is public domain: https://github.com/dhepper/font8x8
+[[annotations]]
+path = "main/font/font8x8.c"
+precedence = "override"
+SPDX-FileCopyrightText = "Daniel Hepper, Marcel Sondaar, International Business Machines (public domain)"
+SPDX-License-Identifier = "Unlicense"

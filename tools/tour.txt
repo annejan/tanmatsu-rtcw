@@ -1,0 +1,97 @@
+map escape1 170 450
+100 con_notifytime 0
+900 player
+1000 measure scene1
+12000 stop
+12000 shot scene1
+12500 measure scene2
+25000 stop
+25000 shot scene2
+25500 cameraInterrupt
+27000 god
+27000 cl_yawspeed 36
+27500 player
+27500 shot cell
+28000 measure cell
+28000 +left
+38000 -left
+38000 stop
+38200 setviewpos -1152 -544 170 0
+39400 shot wall
+39400 measure wall
+39400 +left
+49400 -left
+49400 stop
+49600 fight 3
+51100 shot wall_fight3_a
+51400 measure wall_fight3
+51400 +left
+54400 +attack
+54800 -attack
+61400 +attack
+61800 -attack
+68400 +attack
+68800 -attack
+71400 -left
+71400 stop
+71400 player
+71400 shot wall_fight3_b
+71900 setviewpos -2232 1060 154 270
+73100 shot rooms
+73100 measure rooms
+73100 +left
+83100 -left
+83100 stop
+83300 fight 3
+84800 shot rooms_fight3_a
+85100 measure rooms_fight3
+85100 +left
+88100 +attack
+88500 -attack
+95100 +attack
+95500 -attack
+102100 +attack
+102500 -attack
+105100 -left
+105100 stop
+105100 player
+105100 shot rooms_fight3_b
+105600 fight 5
+107100 shot rooms_fight5_a
+107400 measure rooms_fight5
+107400 +left
+110400 +attack
+110800 -attack
+117400 +attack
+117800 -attack
+124400 +attack
+124800 -attack
+127400 -left
+127400 stop
+127400 player
+127400 shot rooms_fight5_b
+127900 setviewpos 176 496 -550 90
+129100 shot cells
+129100 measure cells
+129100 +left
+139100 -left
+139100 stop
+139300 setviewpos 352 172 474 270
+140500 shot roof
+140500 measure roof
+140500 +left
+150500 -left
+150500 stop
+150700 player
+150900 setviewpos -2232 1060 154 270
+151000 r_dynamiclight 0
+151100 fight 5
+152600 measure rooms_fight5_nolight
+152600 +left
+155600 +attack
+156000 -attack
+162600 +attack
+163000 -attack
+167600 -left
+167600 stop
+167800 player

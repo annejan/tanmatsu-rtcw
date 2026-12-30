@@ -1,0 +1,18 @@
+/* SPDX-License-Identifier: CC0-1.0
+   Used with ld -r by module.cmake: one section each for the module's variables and their start values.
+   ESP-IDF's linker script puts .ext_ram.bss.* in PSRAM and .rodata.* in flash; .efdata.* is placed by psram/psram.ld.in. */
+SECTIONS
+{
+    .ext_ram.bss.ef_@MODULE@ 0 (NOLOAD) :
+    {
+        ef_@MODULE@_bss_start = .;
+        *(.bss .bss.* .sbss .sbss.* .gnu.linkonce.b.* .gnu.linkonce.sb.* COMMON)
+        . = ALIGN(4);
+        ef_@MODULE@_bss_end = .;
+    }
+    .efdata.@MODULE@ 0 :
+    {
+        *(.data .data.* .sdata .sdata.* .gnu.linkonce.d.* .gnu.linkonce.s.*)
+        . = ALIGN(4);
+    }
+}
