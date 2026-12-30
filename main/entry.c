@@ -20,6 +20,7 @@
 #include "esp32p4/rom/cache.h"
 #include "esp_attr.h"
 #include "soc/soc.h"
+#include "start.h"
 
 // The window the bootloader and the app map flash into: the app's file
 // (3 MB) and its code and read-only data are both below 4 MB.
@@ -29,6 +30,13 @@ extern void call_start_cpu0(void);
 
 void IRAM_ATTR __attribute__((noreturn)) ef_call_start_cpu0(void) {
     Cache_Invalidate_Addr(CACHE_MAP_MASK, SOC_IROM_LOW, EF_FLASH_WINDOW);
+    // The first mark of the start (start.h). What a start that hung left stays
+    // for ef_start_begin().
+    if (ef_start.magic != EF_START_MAGIC || ef_start.hung != EF_START_HUNG) {
+        ef_start.magic = EF_START_MAGIC;
+        ef_start.step  = EF_STEP_ENTRY;
+        ef_start.hung  = 0;
+    }
     call_start_cpu0();
     __builtin_unreachable();
 }

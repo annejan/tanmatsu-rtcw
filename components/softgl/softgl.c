@@ -1085,6 +1085,17 @@ void sgl_fog_curve(const float* curve, int n) {
     for (int i = 0; i <= SGL_CURVE; i++) to[i] = (uint8_t)(curve[i * (n - 1) / SGL_CURVE] * 128.f + .5f);
 }
 
+void sgl_film(const uint8_t* rgba, int from_w, int from_h, int x, int y, int w, int h) {
+    state_t s;
+    memset(&s, 0, sizeof s);
+    s.cmd = CMD_FILM;
+    while (1 << s.t0.lw < from_w) s.t0.lw++;
+    while (1 << s.t0.lh < from_h) s.t0.lh++;
+    s.t0.data = (uint16_t*)rgba;
+    s.sx0 = x, s.sy0 = y, s.sx1 = x + w, s.sy1 = y + h;
+    if (cur && x >= 0 && y >= 0 && w > 0 && h > 0 && x + w <= sgl_w && y + h <= sgl_h) add_command(&s);
+}
+
 static void g_Clear(GLbitfield mask) {
     if (mask & GL_DEPTH_BUFFER_BIT) gl.fogged = false;  // another scene
     state_t s;

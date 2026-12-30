@@ -87,6 +87,8 @@ static void write_ppm(const char *name, const uint16_t *p) {
 // For ef_tour.c
 void ef_host_shot(const char *name) {
     char path[512];
+    extern long ef_host_heard;
+    if (ef_host_heard) printf("[shot] %s: %ld frames of sound were heard\n", name, ef_host_heard / 2);
     snprintf(path, sizeof path, "%s/%s.ppm", getenv("EF_SHOTS") ? getenv("EF_SHOTS") : ".", name);
     if (shown) write_ppm(path, shown);
     if (getenv("RT_SHOT_MS")) usleep(1000 * atoi(getenv("RT_SHOT_MS")));  // the badge's card takes so long

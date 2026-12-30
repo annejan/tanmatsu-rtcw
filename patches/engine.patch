@@ -2058,7 +2058,20 @@
  
 --- code/client/cl_cin.c
 +++ code/client/cl_cin.c
-@@ -87,14 +87,14 @@
+@@ -65,9 +65,11 @@
+ #define ZA_SOUND_MONO       0x1020
+ #define ZA_SOUND_STEREO     0x1021
+ 
+-#define MAX_VIDEO_HANDLES   16
++#define MAX_VIDEO_HANDLES   2	// was 16
+ 
+ extern int s_soundtime;
++void sgl_finish( void );	// softgl.h
++uint32_t sgl_plat_us( void );
+ 
+ #define CIN_STREAM 0    //DAJ const for the sound stream used for cinematics
+ 
+@@ -87,14 +89,14 @@
  static long ROQ_UG_tab[256];
  static long ROQ_VG_tab[256];
  static long ROQ_VR_tab[256];
@@ -2076,7 +2089,22 @@
  	short sqrTable[256];
  
  	int	mcomp[256];
-@@ -145,7 +145,11 @@
+@@ -103,6 +105,14 @@
+ 	long oldXOff, oldYOff, oldysize, oldxsize;
+ 
+ 	int currentHandle;
++
++	// the sound is the clock: a picture is due when the sound that came with it is heard
++	int soundBase;		// s_soundtime at the first picture
++	qboolean soundRuns;
++	// for the log
++	int pictures, drawn, lateSound;
++	unsigned int readUs, readMost, decodeUs, decodeMost;
++	short sbuf[32768];	// was on the stack
+ } cinematics_t;
+ 
+ typedef struct {
+@@ -145,7 +155,11 @@
  	long drawX, drawY;
  } cin_cache;
  
@@ -2089,7 +2117,7 @@
  static cin_cache cinTable[MAX_VIDEO_HANDLES];
  static int currentHandle = -1;
  static int CL_handle = -1;
-@@ -158,6 +162,13 @@
+@@ -158,6 +172,13 @@
  			CIN_StopCinematic( i );
  		}
  	}
@@ -2103,7 +2131,146 @@
  }
  
  
-@@ -1392,6 +1403,9 @@
+@@ -511,6 +532,8 @@
+ *
+ ******************************************************************************/
+ 
++static byte filmLight[256];
++
+ static void ROQ_GenYUVTables( void ) {
+ 	float t_ub,t_vr,t_ug,t_vg;
+ 	long i;
+@@ -528,6 +551,12 @@
+ 		ROQ_VG_tab[i] = (long)( ( -t_vg * x ) + ( 1 << 5 ) );
+ 		ROQ_YY_tab[i] = (long)( ( i << 6 ) | ( i >> 2 ) );
+ 	}
++	{	// as the textures get it
++		const float gamma = Cvar_VariableValue( "r_gamma" );
++		for ( i = 0; i < 256; i++ ) {
++			filmLight[i] = gamma > 0 ? (byte)( 255 * pow( i / 255.0, 1.0 / gamma ) + 0.5 ) : i;
++		}
++	}
+ }
+ 
+ #define VQ2TO4( a,b,c,d ) {	\
+@@ -636,7 +665,7 @@
+ 		b = 255;
+ 	}
+ 
+-	return LittleLong( ( unsigned long )( ( r ) | ( g << 8 ) | ( b << 16 ) ) | ( 255UL << 24 ) );
++	return LittleLong( ( unsigned long )( filmLight[r] | ( filmLight[g] << 8 ) | ( filmLight[b] << 16 ) ) | ( 255UL << 24 ) );
+ }
+ 
+ /******************************************************************************
+@@ -1027,18 +1056,6 @@
+ 	cinTable[currentHandle].drawX = cinTable[currentHandle].CIN_WIDTH;
+ 	cinTable[currentHandle].drawY = cinTable[currentHandle].CIN_HEIGHT;
+ 
+-	// rage pro is very slow at 512 wide textures, voodoo can't do it at all
+-	if ( cls.glconfig.hardwareType == GLHW_RAGEPRO || cls.glconfig.maxTextureSize <= 256) {
+-		if ( cinTable[currentHandle].drawX > 256 ) {
+-			cinTable[currentHandle].drawX = 256;
+-		}
+-		if ( cinTable[currentHandle].drawY > 256 ) {
+-			cinTable[currentHandle].drawY = 256;
+-		}
+-		if ( cinTable[currentHandle].CIN_WIDTH != 256 || cinTable[currentHandle].CIN_HEIGHT != 256 ) {
+-			Com_Printf( "HACK: approxmimating cinematic for Rage Pro or Voodoo\n" );
+-		}
+-	}
+ }
+ 
+ /******************************************************************************
+@@ -1137,14 +1154,18 @@
+ 
+ static void RoQInterrupt( void ) {
+ 	byte                *framedata;
+-	short sbuf[32768];
++	short *const sbuf = cin.sbuf;
+ 	int ssize;
++	unsigned int from = sgl_plat_us(), took;
+ 
+ 	if ( currentHandle < 0 ) {
+ 		return;
+ 	}
+ 
+ 	FS_Read( cin.file, cinTable[currentHandle].RoQFrameSize+8, cinTable[currentHandle].iFile );
++	took = sgl_plat_us() - from;
++	cin.readUs += took;
++	cin.readMost = MAX( cin.readMost, took );
+ 	if ( cinTable[currentHandle].RoQPlayed >= cinTable[currentHandle].ROQSize ) {
+ 		if ( cinTable[currentHandle].holdAtEnd == qfalse ) {
+ 			if ( cinTable[currentHandle].looping ) {
+@@ -1181,6 +1202,7 @@
+ 			Com_Memcpy( cin.linbuf + cinTable[currentHandle].screenDelta, cin.linbuf, cinTable[currentHandle].samplesPerLine * cinTable[currentHandle].ysize );
+ 		}
+ 		cinTable[currentHandle].numQuads++;
++		cin.pictures++;
+ 		cinTable[currentHandle].dirty = qtrue;
+ 		break;
+ 	case    ROQ_CODEBOOK:
+@@ -1195,10 +1217,14 @@
+ 		break;
+ 	case    ZA_SOUND_STEREO:
+ 		if ( !cinTable[currentHandle].silent ) {
+-			if ( cinTable[currentHandle].numQuads == -1 ) {
++			if ( !cin.soundRuns ) {	// this chunk has the sound of the first 8 pictures
+ 				S_Update();
+-				Com_DPrintf( "S_Update: Setting rawend to %i\n", s_soundtime );
+ 				s_rawend[CIN_STREAM] = s_soundtime;         //DAJ added [CIN_STREAM]
++				cin.soundBase = s_soundtime;
++				cin.soundRuns = s_soundtime > 0;
++			} else if ( s_rawend[CIN_STREAM] < s_soundtime ) {	// silence was heard: the rest of the film is later by that
++				cin.soundBase += s_soundtime - s_rawend[CIN_STREAM];
++				cin.lateSound++;
+ 			}
+ 			ssize = RllDecodeStereoToStereo( framedata, sbuf, cinTable[currentHandle].RoQFrameSize, 0, (unsigned short)cinTable[currentHandle].roq_flags );
+ 			S_RawSamples(0, ssize, 22050, 2, 2, (byte *)sbuf, 1.0f, -1);
+@@ -1312,6 +1338,7 @@
+ 
+ static void RoQShutdown( void ) {
+ 	const char *s;
++	int i;
+ 
+ 	if ( !cinTable[currentHandle].buf ) {
+ 		return;
+@@ -1320,7 +1347,11 @@
+ 	if ( cinTable[currentHandle].status == FMV_IDLE ) {
+ 		return;
+ 	}
+-	Com_DPrintf( "finished cinematic\n" );
++	if ( cin.pictures > 0 ) {
++		Com_Printf( "film: %d pictures, %d shown; reading %.1f ms each, at most %.1f; decoding %.1f, at most %.1f; the sound came too late %d times\n", cin.pictures, cin.drawn,
++			cin.readUs / 1000.f / cin.pictures, cin.readMost / 1000.f, cin.decodeUs / 1000.f / cin.pictures, cin.decodeMost / 1000.f, cin.lateSound );
++	}
++	sgl_finish();	// the buffers go
+ 	cinTable[currentHandle].status = FMV_IDLE;
+ 
+ 	if ( cinTable[currentHandle].iFile ) {
+@@ -1342,7 +1373,14 @@
+ 		CL_handle = -1;
+ 	}
+ 	cinTable[currentHandle].fileName[0] = 0;
++	cinTable[currentHandle].buf = NULL;
+ 	currentHandle = -1;
++	for ( i = 0 ; i < MAX_VIDEO_HANDLES && !cinTable[i].fileName[0] ; i++ ) {
++	}
++	if ( i == MAX_VIDEO_HANDLES ) {
++		free( cin_mem );
++		cin_mem = NULL;
++	}
+ }
+ 
+ /*
+@@ -1384,14 +1422,15 @@
+ 
+ 
+ e_status CIN_RunCinematic( int handle ) {
+-	int start = 0;
+ 	int thisTime = 0;
+-	int played = 0;
+ 
+ 	if ( handle < 0 || handle >= MAX_VIDEO_HANDLES || cinTable[handle].status == FMV_EOF ) {
  		return FMV_EOF;
  	}
  
@@ -2113,7 +2280,52 @@
  	if ( cin.currentHandle != handle ) {
  		currentHandle = handle;
  		cin.currentHandle = currentHandle;
-@@ -1491,6 +1505,16 @@
+@@ -1420,28 +1459,22 @@
+ 		cinTable[currentHandle].startTime += thisTime - cinTable[currentHandle].lastTime;
+ 	}
+ //----(SA)	modified to use specified fps for roq's
+-	cinTable[currentHandle].tfps = ( ( ( CL_ScaledMilliseconds() - cinTable[currentHandle].startTime ) * cinTable[currentHandle].roqFPS ) / 1000 );
+-
+-	start = cinTable[currentHandle].startTime;
+-	while ( ( cinTable[currentHandle].tfps != cinTable[currentHandle].numQuads ) && ( cinTable[currentHandle].status == FMV_PLAY ) )
+-	{
+-		RoQInterrupt();
+-		if ( start != cinTable[currentHandle].startTime ) {
+-			cinTable[currentHandle].tfps = ( ( ( CL_ScaledMilliseconds() - cinTable[currentHandle].startTime ) * cinTable[currentHandle].roqFPS ) / 1000 );
+-
+-			start = cinTable[currentHandle].startTime;
+-		}
+-		played = 1;
+-	}
+-
+-//DAJ added [CIN_STREAM]'s
+-	if ( played && cinTable[currentHandle].sound ) {
+-		if ( s_rawend[CIN_STREAM] < s_soundtime && ( s_soundtime - s_rawend[CIN_STREAM] ) < 100 ) {
+-			cinTable[currentHandle].startTime -= ( s_soundtime - s_rawend[CIN_STREAM] );
+-			do {
+-				RoQInterrupt();
+-			} while ( s_rawend[CIN_STREAM] < s_soundtime &&  cinTable[currentHandle].status == FMV_PLAY );
+-		}
++	if ( cin.soundRuns ) {
++		cinTable[currentHandle].tfps = (int64_t)( s_soundtime - cin.soundBase ) * cinTable[currentHandle].roqFPS / 22050 + 1;
++	} else {
++		cinTable[currentHandle].tfps = ( ( ( thisTime - cinTable[currentHandle].startTime ) * cinTable[currentHandle].roqFPS ) / 1000 ) + 1;
++	}
++	if ( cinTable[currentHandle].numQuads < cinTable[currentHandle].tfps ) {
++		const unsigned int from = sgl_plat_us(), read = cin.readUs;
++		unsigned int took;
++
++		sgl_finish();	// it still reads one of the two buffers
++		while ( cinTable[currentHandle].numQuads < cinTable[currentHandle].tfps && cinTable[currentHandle].status == FMV_PLAY ) {
++			RoQInterrupt();
++		}
++		took = sgl_plat_us() - from - ( cin.readUs - read );
++		cin.decodeUs += took;
++		cin.decodeMost = MAX( cin.decodeMost, took );
+ 	}
+ 
+ 
+@@ -1491,6 +1524,16 @@
  
  	Com_DPrintf( "CIN_PlayCinematic( %s )\n", arg );
  
@@ -2129,6 +2341,55 @@
 +	}
  	Com_Memset( &cin, 0, sizeof( cinematics_t ) );
  	currentHandle = CIN_HandleForVideo();
+ 
+@@ -1664,32 +1707,14 @@
+ 	SCR_AdjustFrom640( &x, &y, &w, &h );
+ 
+ 
+-	if ( cinTable[handle].letterBox ) {
+-		float barheight;
+-		float vh;
+-		vh = (float)cls.glconfig.vidHeight;
+-
+-		barheight = ( (float)LETTERBOX_OFFSET / 480.0f ) * vh;  //----(SA)	added
+-
+-		re.SetColor( &colorBlack[0] );
+-//		re.DrawStretchPic( 0, 0, SCREEN_WIDTH, LETTERBOX_OFFSET, 0, 0, 0, 0, cls.whiteShader );
+-//		re.DrawStretchPic( 0, SCREEN_HEIGHT-LETTERBOX_OFFSET, SCREEN_WIDTH, LETTERBOX_OFFSET, 0, 0, 0, 0, cls.whiteShader );
+-		//----(SA)	adjust for 640x480
+-		re.DrawStretchPic( 0, 0, w, barheight, 0, 0, 0, 0, cls.whiteShader );
+-		re.DrawStretchPic( 0, vh - barheight - 1, w, barheight + 1, 0, 0, 0, 0, cls.whiteShader );
++	if ( cinTable[handle].letterBox ) {	// 640x270 on a screen of 4:3; this one is 5:3, with square pixels
++		x = 0;
++		w = cls.glconfig.vidWidth;
++		h = (int)( w * 270 / 640 + 0.5f );
++		y = (int)( ( cls.glconfig.vidHeight - h ) / 2 );
+ 	}
+-
+-	if ( cinTable[handle].dirty && ( cinTable[handle].CIN_WIDTH != cinTable[handle].drawX || cinTable[handle].CIN_HEIGHT != cinTable[handle].drawY ) ) {
+-		int *buf2;
+-
+-		buf2 = Hunk_AllocateTempMemory( 256 * 256 * 4 );
+-
+-		CIN_ResampleCinematic(handle, buf2);
+-
+-		re.DrawStretchRaw( x, y, w, h, 256, 256, (byte *)buf2, handle, qtrue );
+-		cinTable[handle].dirty = qfalse;
+-		Hunk_FreeTempMemory( buf2 );
+-		return;
++	if ( cinTable[handle].dirty ) {
++		cin.drawn++;
+ 	}
+ 
+ 	re.DrawStretchRaw( x, y, w, h, cinTable[handle].drawX, cinTable[handle].drawY, buf, handle, cinTable[handle].dirty );
+@@ -1734,7 +1759,7 @@
+ 	if ( CL_handle >= 0 ) {
+ 		do {
+ 			SCR_RunCinematic();
+-		} while ( cinTable[currentHandle].buf == NULL && cinTable[currentHandle].status == FMV_PLAY );        // wait for first frame (load codebook and sound)
++		} while ( CL_handle >= 0 && cinTable[CL_handle].buf == NULL && cinTable[CL_handle].status == FMV_PLAY );        // wait for first frame (load codebook and sound)
+ 	}
+ }
  
 --- code/client/cl_console.c
 +++ code/client/cl_console.c
@@ -2225,6 +2486,15 @@
  					key == K_ENTER ) && qtrue ) {
  				if ( qtrue ) {
  					CL_AddReliableCommand( "cameraInterrupt", qfalse );
+@@ -2276,7 +2277,7 @@
+ 	// most keys during demo playback will bring up the menu, but non-ascii
+ 
+ 	// keys can still be used for bound actions
+-	if ( ( key < 128 || key == K_MOUSE1 ) &&
++	if ( ( key < 128 || key == K_MOUSE1 || key == K_PAD0_A || key == K_PAD0_B || key == K_PAD0_START || key == K_PAD0_BACK ) &&
+ 		( clc.demoplaying || clc.state == CA_CINEMATIC ) && Key_GetCatcher( ) == 0 ) {
+ 
+ 		if (Cvar_VariableValue ("com_cameraMode") == 0) {
 --- code/client/cl_main.c
 +++ code/client/cl_main.c
 @@ -29,6 +29,9 @@
@@ -2426,7 +2696,7 @@
  		}
  	}
  
-+	if ( clc.state == CA_ACTIVE && uivm ) {
++	if ( ( clc.state == CA_ACTIVE || clc.state == CA_CINEMATIC ) && uivm ) {
 +		void rt_ui_overlay( void );
 +		rt_ui_overlay();
 +	}
@@ -8801,7 +9071,94 @@
  	if (r_drawSun->integer) {
  		RB_DrawSun(0.2, tr.sunShader);
  	}
-@@ -1443,6 +1458,23 @@
+@@ -1137,83 +1152,13 @@
+ =============
+ */
+ void RE_StretchRaw( int x, int y, int w, int h, int cols, int rows, const byte *data, int client, qboolean dirty ) {
+-	int i, j;
+-	int start, end;
++	void sgl_film( const uint8_t *rgba, int from_w, int from_h, int x, int y, int w, int h );	// softgl.h
+ 
+ 	if ( !tr.registered ) {
+ 		return;
+ 	}
+-	R_IssuePendingRenderCommands();
+-
+-	if ( tess.numIndexes ) {
+-		RB_EndSurface();
+-	}
+-
+-	// we definately want to sync every frame for the cinematics
+-	qglFinish();
+-
+-	start = 0;
+-	if ( r_speeds->integer ) {
+-		start = ri.Milliseconds();
+-	}
+-
+-	// make sure rows and cols are powers of 2
+-	for ( i = 0 ; ( 1 << i ) < cols ; i++ ) {
+-	}
+-	for ( j = 0 ; ( 1 << j ) < rows ; j++ ) {
+-	}
+-	if ( ( 1 << i ) != cols || ( 1 << j ) != rows ) {
+-		ri.Error( ERR_DROP, "Draw_StretchRaw: size not a power of 2: %i by %i", cols, rows );
+-	}
+-
+-	RE_UploadCinematic (w, h, cols, rows, data, client, dirty);
+-	GL_Bind( tr.scratchImage[client] );
+-
+-	if ( r_speeds->integer ) {
+-		end = ri.Milliseconds();
+-		ri.Printf( PRINT_ALL, "qglTexSubImage2D %i, %i: %i msec\n", cols, rows, end - start );
+-	}
+-
+-	RB_SetGL2D();
+-
+-	qglColor3f( tr.identityLight, tr.identityLight, tr.identityLight );
+-
+-#ifdef USE_OPENGLES
+-	GLfloat tex[] = {
+-	 0.5f / cols,  0.5f / rows,
+-	 ( cols - 0.5f ) / cols ,  0.5f / rows,
+-	 ( cols - 0.5f ) / cols, ( rows - 0.5f ) / rows,
+-	 0.5f / cols, ( rows - 0.5f ) / rows };
+-	GLfloat vtx[] = {
+-	 x, y,
+-	 x+w, y,
+-	 x+w, y+h,
+-	 x, y+h };
+-	GLboolean text = qglIsEnabled(GL_TEXTURE_COORD_ARRAY);
+-	GLboolean glcol = qglIsEnabled(GL_COLOR_ARRAY);
+-	if (glcol)
+-		qglDisableClientState(GL_COLOR_ARRAY);
+-	if (!text)
+-		qglEnableClientState( GL_TEXTURE_COORD_ARRAY );
+-	qglTexCoordPointer( 2, GL_FLOAT, 0, tex );
+-	qglVertexPointer  ( 2, GL_FLOAT, 0, vtx );
+-	qglDrawArrays( GL_TRIANGLE_FAN, 0, 4 );
+-	if (!text)
+-		qglDisableClientState( GL_TEXTURE_COORD_ARRAY );
+-	if (glcol)
+-		qglEnableClientState(GL_COLOR_ARRAY);
+-#else
+-	qglBegin( GL_QUADS );
+-	qglTexCoord2f( 0.5f / cols,  0.5f / rows );
+-	qglVertex2f( x, y );
+-	qglTexCoord2f( ( cols - 0.5f ) / cols,  0.5f / rows );
+-	qglVertex2f( x + w, y );
+-	qglTexCoord2f( ( cols - 0.5f ) / cols, ( rows - 0.5f ) / rows );
+-	qglVertex2f( x + w, y + h );
+-	qglTexCoord2f( 0.5f / cols, ( rows - 0.5f ) / rows );
+-	qglVertex2f( x, y + h );
+-	qglEnd();
+-#endif
++	R_IssuePendingRenderCommands();	// the software GL takes it as it is: no texture is this wide, and there is nothing to convert
++	sgl_film( data, cols, rows, x, y, w, h );
+ }
+ 
+ 
+@@ -1443,6 +1388,23 @@
  	//TODO Maybe check for rdf_noworld stuff but q3mme has full 3d ui
  	backEnd.doneSurfaces = qtrue;
  #endif
@@ -10337,6 +10694,15 @@
  	r_dlightScale = ri.Cvar_Get( "r_dlightScale", "1.0", CVAR_ARCHIVE );   //----(SA)	added
  	r_dlightBacks = ri.Cvar_Get( "r_dlightBacks", "1", CVAR_ARCHIVE );
  	r_finish = ri.Cvar_Get( "r_finish", "0", CVAR_ARCHIVE );
+@@ -1329,7 +1333,7 @@
+ 	r_bonesDebug = ri.Cvar_Get( "r_bonesDebug", "0", CVAR_CHEAT );
+ 
+ 	// Rafael - wolf fog
+-	r_wolffog = ri.Cvar_Get( "r_wolffog", "1", 0 );
++	r_wolffog = ri.Cvar_Get( "r_wolffog", "1", CVAR_ARCHIVE );
+ 	// done
+ 
+ 	r_nocurves = ri.Cvar_Get( "r_nocurves", "0", CVAR_CHEAT );
 --- code/renderer/tr_light.c
 +++ code/renderer/tr_light.c
 @@ -142,7 +142,7 @@

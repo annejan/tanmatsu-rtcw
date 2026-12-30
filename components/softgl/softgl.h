@@ -82,4 +82,7 @@ void  sgl_fog_sky(float distance);
 // The texture that is bound becomes the engine's picture of fog volumes: s the way through the fog, t the depth in it. Of the picture only
 // the curve is kept, n values of 0 to 1 (R_FogFactor()).
 void  sgl_fog_curve(const float* curve, int n);
+// A film's picture, 32 bits (red first), its sides powers of two, drawn w pixels wide and h high. It is read while the frame is drawn:
+// sgl_finish() before it changes.
+void  sgl_film(const uint8_t* rgba, int from_w, int from_h, int x, int y, int w, int h);
 void* sgl_proc(const char* name);  // "glBindTexture" and so on; NULL when there is none

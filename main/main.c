@@ -39,6 +39,7 @@
 void   ef_heap_start(void);
 size_t ef_heap_free_now(bool least);
 #include "softgl.h"
+#include "start.h"
 #include "tpk_audio.h"
 #include "tpk_crashlog.h"
 #include "tpk_display.h"
@@ -63,6 +64,7 @@ void ef_frame_done(void) {
 static esp_err_t mount_sd_card(void) {
     esp_err_t err = ESP_FAIL;
     for (int attempt = 0; attempt < 3; attempt++) {
+        ef_start_step(EF_STEP_CARD);
         // The engine keeps nine pak files open and opens one again for each
         // file it streams; the default mount allows 10 files. Never format.
         err = bsp_storage_mount_advanced(BSP_STORAGE_TYPE_SDCARD, SD_ROOT, 32, false);
@@ -321,10 +323,16 @@ static void on_restart(void) {
 }
 
 void app_main(void) {
-    const bool crashed = tpk_crashlog_pending(), stalled = stall_restart == STALLED;
+    const bool hung    = ef_start_begin();
+    const bool stalled = stall_restart == STALLED;
+    const bool crashed = tpk_crashlog_pending() || hung || stalled;
     stall_restart      = 0;
+    if (crashed) {
+        ef_start_reporting();
+    }
     esp_register_shutdown_handler(on_restart);
 
+    ef_start_step(EF_STEP_SETTINGS);
     esp_err_t res = nvs_flash_init();
     if (res == ESP_ERR_NVS_NO_FREE_PAGES || res == ESP_ERR_NVS_NEW_VERSION_FOUND) {
         nvs_flash_erase();
@@ -338,14 +346,17 @@ void app_main(void) {
                 .num_fbs                = 1,  // a second one costs 0.77 MB; tpk_display draws into the one right after a refresh
             },
     };
+    ef_start_step(EF_STEP_BADGE);
     res = bsp_device_initialize(&bsp_configuration);
     if (res != ESP_OK) {
         ESP_LOGE(TAG, "Failed to initialize the BSP: %s", esp_err_to_name(res));
+        bsp_device_restart_to_launcher();
         return;
     }
 
     bsp_rtc_update_time();  // the list of saved games is sorted by date
 
+    ef_start_step(EF_STEP_BADGE);  // the coprocessor may take 10 s for each answer
     bsp_radio_state_t radio = BSP_POWER_RADIO_STATE_OFF;
     bsp_power_get_radio_state(&radio);
     if (radio != BSP_POWER_RADIO_STATE_OFF) {
@@ -356,10 +367,16 @@ void app_main(void) {
         mkdir(DATA_DIR, 0777);
 #ifndef EF_RELEASE
         tpk_sdlog_start(DATA_DIR "/log.txt", DATA_DIR "/log.old.txt");
+#else
+        if (crashed) {
+            tpk_sdlog_start(DATA_DIR "/crash.txt", DATA_DIR "/crash.old.txt");
+            esp_log_level_set("*", ESP_LOG_WARN);
+        }
 #endif
     }
     esp_log_level_set("BADGE_HID_HOST", ESP_LOG_WARN);
 
+    ef_start_step(EF_STEP_REPORT);
     const esp_app_desc_t* app = esp_app_get_description();
     char                  elf[17];
     esp_app_get_elf_sha256(elf, sizeof(elf));
@@ -368,10 +385,14 @@ void app_main(void) {
              (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
              (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
 
+    if (crashed) {
+        ESP_LOGW(TAG, "Wolfenstein %s, ELF %s, reports what ended its last start:", app->version, elf);
+    }
     tpk_crashlog_report();
     tpk_crashlog_report_stall();
+    ef_start_report();
     tpk_sdlog_flush();
-    if (crashed || stalled) {
+    if (crashed) {
         tpk_sdlog_stop();
         bsp_device_restart_to_launcher();
         return;
@@ -390,7 +411,9 @@ void app_main(void) {
             "",
             "Press any key to go back.",
         };
+        ef_start_step(EF_STEP_ENGINE);
         show_message(lines, sizeof(lines) / sizeof(lines[0]));
+        ef_start_step(EF_STEP_RUNNING);
         wait_for_key();
         ef_leave();
     }
@@ -413,6 +436,7 @@ void app_main(void) {
         tpk_audio_set_volume(0);  // a run by itself makes no sound
     }
 #endif
+    ef_start_step(EF_STEP_ENGINE);
     tpk_crashlog_watch();
     TaskHandle_t engine = NULL;
     if (xTaskCreatePinnedToCoreWithCaps(engine_task, "ef-engine", ENGINE_STACK, NULL, 5, &engine, 0,
@@ -420,6 +444,7 @@ void app_main(void) {
         ESP_LOGE(TAG, "No memory for the engine's task");
         ef_leave();
     }
+    ef_start_step(EF_STEP_RUNNING);
 #ifndef EF_RELEASE
     struct stat trigger;
     if (stat(PROFILE_TRIGGER, &trigger) == 0 && trigger.st_size > 0) {  // emptied: off

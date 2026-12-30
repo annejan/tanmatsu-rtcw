@@ -10,6 +10,9 @@ It needs Python 3 with numpy and Pillow, and nothing else of this repository. Th
   <card>/rtcw/main/textures.bin  all pictures, ready to draw
   <card>/rtcw/main/sounds.bin    effects and voices, a quarter of their size
   <card>/rtcw/main/sounds1.bin   the music
+  <card>/rtcw/main/video/wolfintro.roq  the film at the start, as it is: the game runs without it
+
+--parts film  makes only the film: for a card that has the files of version 0.1.0, which stay as they are
 
 --only FILE  of the pak and the effects only the files that this list names, one a line (for tests); pictures and music are complete.
              'maps/crypt1*' is all that begins so.
@@ -465,6 +468,18 @@ def pak(where, out, only, have=()):
     return os.path.getsize(out), len(names)
 
 
+def film(where, out):
+    """A plain copy. Its header says so if it is another kind of file."""
+    data = read(where['video/wolfintro.roq']) if 'video/wolfintro.roq' in where else b''
+    if data[:2] != b'\x84\x10':
+        print('The film video/wolfintro.roq is not among the files of this game. The game runs without it.')
+        return 0, 0
+    os.makedirs(os.path.dirname(out), exist_ok=True)
+    with open(out + '.part', 'wb') as f: f.write(data)
+    os.replace(out + '.part', out)
+    return len(data), 1
+
+
 last = [0.0]
 
 
@@ -479,7 +494,7 @@ def main():
     a.add_argument('game'), a.add_argument('card')
     a.add_argument('--only'), a.add_argument('--without', action='append', default=[]), a.add_argument('--pak', default='pak0.pk3'), a.add_argument('--sounds', default='sounds.bin')
     a.add_argument('-j', type=int, default=os.cpu_count())
-    a.add_argument('--parts', default='textures,sounds,music,pak', help='which of the four to make')
+    a.add_argument('--parts', default='textures,sounds,music,pak,film', help='which of the five to make')
     a = a.parse_args()
     where = read_paks(find_main(a.game))
     to = os.path.join(a.card, 'rtcw', 'main')
@@ -488,10 +503,11 @@ def main():
     with Pool(a.j) as pool:
         for part, file, make in (('textures', 'textures.bin', lambda o: textures(where, o, pool)), ('sounds', a.sounds, lambda o: sounds(where, o, pool, False, a.only, hashes)),
                                  ('music', 'sounds1.bin', lambda o: sounds(where, o, pool, True)),
-                                 ('pak', a.pak, lambda o: pak(where, o, a.only, names))):
+                                 ('pak', a.pak, lambda o: pak(where, o, a.only, names)), ('film', 'video/wolfintro.roq', lambda o: film(where, o))):
             if part not in a.parts.split(','): continue
             t = time.time()
             size, n = make(os.path.join(to, file))
+            if not n: continue
             print('%s: %d files, %.1f MB, %.0f seconds' % (file, n, size / 1e6, time.time() - t))
     print('Copy the folder %s to the SD card.' % os.path.join(a.card, 'rtcw'))
 

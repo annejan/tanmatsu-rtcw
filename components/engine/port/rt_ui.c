@@ -20,16 +20,17 @@
 #define COLUMNS 47             // of a text
 #define SOLDIERS_FIRST 60      // pictures: the level's script speaks to the soldiers, who must have thought once by then
 #define KEYS_VERSION 1
+#define FILM "wolfintro.roq"        // in main/video: tools/convert.py, the part "film"
 
 enum { NONE, MAIN, INGAME, SKILL, LOAD, SAVE, CONTROLS, SOUND, SURE_END, SURE_LEAVE, TEXT, START, MESSAGE };
-enum { GO, BACK, NEW_GAME, LOAD_SLOT, SAVE_SLOT, SLIDER, BIND, INVERT, DEFAULTS, END_GAME, LEAVE, CONTINUE, NOTEBOOK, LAST_SAVE };
+enum { GO, BACK, NEW_GAME, LOAD_SLOT, SAVE_SLOT, SLIDER, BIND, INVERT, DEFAULTS, END_GAME, LEAVE, CONTINUE, NOTEBOOK, LAST_SAVE, FILM_ROW, FOG_ROW };
 
 typedef struct {
     char  label[40], right[28];
     short act, arg;
 } item_t;
 static item_t items[48];
-static int    num_items, screen, below;           // below: the menu that this one goes back to
+static int    num_items, screen;
 static int    chosen[MESSAGE + 1], first[MESSAGE + 1];
 static bool   binding;                            // the next key is for the chosen row
 static float  mouse_x = W / 2, mouse_y = H / 2;
@@ -40,6 +41,7 @@ static int    told_until;
 static char  *text;                               // of TEXT and START, wrapped: malloc()
 static int    text_lines, text_top;
 static char   title[40];
+static bool   film;                               // it is on the card
 static bool   loads;                              // a saved game: the title if there is an error
 
 static const vec4_t WHITE = {1, 1, 1, 1}, GOLD = {1, .8f, .3f, 1}, GREY = {.62f, .62f, .6f, 1}, DARK = {0, 0, 0, .72f}, BAR = {.55f, .12f, .06f, .85f};
@@ -250,11 +252,13 @@ static void build(void) {
     switch (screen) {
         case MAIN:
             if (can_continue) add("Continue", LAST_SAVE, 0);
-            add("New game", GO, SKILL), add("Load", GO, LOAD), add("Controls", GO, CONTROLS), add("Sound", GO, SOUND), add("Leave", GO, SURE_LEAVE);
+            add("New game", GO, SKILL), add("Load", GO, LOAD), add("Controls", GO, CONTROLS), add("Sound and picture", GO, SOUND);
+            if (film) add("Film", FILM_ROW, 0);
+            add("Leave", GO, SURE_LEAVE);
             break;
         case INGAME:
             strcpy(title, "Paused");
-            add("Back to the game", CONTINUE, 0), add("Notebook", NOTEBOOK, 0), add("Save", GO, SAVE), add("Load", GO, LOAD), add("Controls", GO, CONTROLS), add("Sound", GO, SOUND);
+            add("Back to the game", CONTINUE, 0), add("Notebook", NOTEBOOK, 0), add("Save", GO, SAVE), add("Load", GO, LOAD), add("Controls", GO, CONTROLS), add("Sound and picture", GO, SOUND);
             add("End this game", GO, SURE_END), add("Leave Wolfenstein", GO, SURE_LEAVE);
             break;
         case SKILL:
@@ -290,8 +294,9 @@ static void build(void) {
             add("Default controls", DEFAULTS, 0);
             break;
         case SOUND:
-            strcpy(title, "Sound");
+            strcpy(title, "Sound and picture");
             add_slider(0), add_slider(1), add_slider(2);
+            strcpy(add("Fog", FOG_ROW, 0)->right, Cvar_VariableIntegerValue("r_wolffog") ? "yes" : "no");
             break;
         case SURE_END:
             strcpy(title, "End this game?");
@@ -357,6 +362,12 @@ static void begin_level(void) {
     show(NONE);
 }
 
+static void play_film(void) {
+    Cvar_Set("rt_film_seen", "1");
+    show(NONE);
+    Cbuf_AddText("cinematic " FILM " 3\n");
+}
+
 static void act(item_t* t) {
     switch (t->act) {
         case GO: show(t->arg); break;
@@ -382,6 +393,8 @@ static void act(item_t* t) {
             show(NONE);
             Cbuf_AddText(va("savegame %s\n", slot_file(t->arg)));
             break;
+        case FILM_ROW: play_film(); break;
+        case FOG_ROW: Cvar_Set("r_wolffog", Cvar_VariableIntegerValue("r_wolffog") ? "0" : "1"); break;
         case BIND: binding = true; Cvar_Set("ui_bindGrab", "1"); break;
         case INVERT:
             Cvar_Set("m_pitch", va("%f", -Cvar_VariableValue("m_pitch")));
@@ -608,6 +621,10 @@ void rt_ui_frame(void) {  // once a picture
         FS_RestoreSaves();
         Cvar_Get("rt_saves", "1", 0);  // g_save.c
         if (Cvar_VariableIntegerValue("rt_keys") != KEYS_VERSION) set_default_keys();
+        // The original plays its film at every start, before the menu; here at the first one, and then from the menu
+        film = FS_ReadFile("video/" FILM, NULL) > 0;
+        Cvar_Get("rt_film_seen", "0", CVAR_ARCHIVE);
+        if (film && !ef_tour_on() && clc.state == CA_DISCONNECTED && !Cvar_VariableIntegerValue("rt_film_seen")) play_film();
     }
     if (clc.state != CA_ACTIVE) {
         start_count = 0;
@@ -622,17 +639,20 @@ void rt_ui_frame(void) {  // once a picture
 
 // The power button: the menu, from wherever the player is.
 void rt_ui_power(void) {
-    if (in_level() && screen == NONE) show(INGAME);
+    if (clc.state == CA_CINEMATIC) Com_QueueEvent(0, SE_KEY, K_ESCAPE, qtrue, 0, NULL), Com_QueueEvent(0, SE_KEY, K_ESCAPE, qfalse, 0, NULL);
+    else if (in_level() && screen == NONE) show(INGAME);
     else if (screen != MAIN && screen != START && screen != NONE) back();
 }
 
 // Over the picture of a scene that a key can end.
 void rt_ui_overlay(void) {
-    static int from;
-    if (!cl.cameraMode) from = 0;
+    static int from, last;
+    const bool scene = cl.cameraMode || clc.state == CA_CINEMATIC;
+    if (!scene || cls.realtime - last > 1000) from = 0;  // a film ends in the menu, where nothing calls this
+    last = cls.realtime;
     if (screen != NONE) return;
-    if (cl.cameraMode && from == 0) from = cls.realtime;
-    if (cl.cameraMode && cls.realtime - from < 6000) put(W - 8 * 24, H - 18, 8, 16, "Skip: SPACE, A or click", WHITE);
+    if (scene && from == 0) from = cls.realtime;
+    if (scene && cls.realtime - from < 6000) put(W - 8 * 24, H - 18, 8, 16, "Skip: SPACE, A or click", WHITE);
     else if (cls.realtime < told_until) put(20, H - 18, 8, 16, told, WHITE);
     re.SetColor(NULL);
 }

@@ -56,7 +56,7 @@ typedef struct { uint16_t v[3], state; uint8_t band0, band1, near, barrier; } tr
 enum { BL_OPAQUE, BL_ALPHA, BL_ADD, BL_FILTER, BL_DARK, BL_LIGHT, BL_TWICE, BL_GLOSS, BL_UNDER, BL_SCREEN, BL_MIST, BL_SHINE, BL_COAT, BL_GENERIC };
 enum { AT_NONE, AT_GT0, AT_LT80, AT_GE80 };
 enum { ENV_OFF, ENV_LIGHTMAP, ENV_MODULATE, ENV_ADD, ENV_REPLACE, ENV_DECAL };
-enum { CMD_TRIS, CMD_CLEAR, CMD_BEHIND, CMD_FRONT, CMD_FOG };  // BEHIND, FRONT: see sgl_behind()
+enum { CMD_TRIS, CMD_CLEAR, CMD_BEHIND, CMD_FRONT, CMD_FOG, CMD_FILM };  // BEHIND, FRONT: see sgl_behind()
 
 typedef struct {
     uint8_t  cmd, blend, atest, env1;
@@ -65,13 +65,15 @@ typedef struct {
     bool     ztest, zequal, zwrite;
     bool     opaque;  // hides what is behind it: may be drawn out of turn
     bool     clear_colour, clear_depth;
-    uint16_t clear_value[4][4];  // dithered, as the fog is that ends in this colour
-    uint8_t  fog;     // CMD_FOG: which of the picture's
+    uint8_t  fog;     // CMD_FOG: which of the picture's. CMD_FILM: t0 has the picture, the scissor is its place
     bool     veil;    // the shape of the texture, by its alpha, in the corners' colour: the fog in front of a see-through surface
     int16_t  sx0, sy0, sx1, sy1;  // scissor, y down, x1 and y1 not included
     float    zscale;              // depth = zscale / w; 0: the far end
     const tex_t *tex0, *tex1;
-    tex_t    t0, t1;  // copies: the engine may change a texture's parameters later
+    union {
+        struct { tex_t t0, t1; };    // copies: the engine may change a texture's parameters later
+        uint16_t clear_value[4][4];  // CMD_CLEAR: dithered, as the fog is that ends in this colour
+    };
     uint32_t first, attr1;    // where the batch's vertices begin
 } state_t;
 

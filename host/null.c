@@ -84,7 +84,9 @@ void IN_Frame(void) {
     static const char *next, *cmd;
     static int tour = -1;  // EF_TOUR=<file>: the badge's run by itself, with its empty menus
     if (tour < 0) tour = ef_tour_read();
-    if (tour) rt_ui_frame(), ef_tour_frame(), ef_pad_frame(); else if (!views_frame()) spots_frame();
+    if (tour) rt_ui_frame(), ef_tour_frame(), ef_pad_frame();
+    else if (getenv("RT_UI")) rt_ui_frame();  // our menus as a player starts them, without a script
+    else if (!views_frame()) spots_frame();
     pose_frame();
     frame = ef_frame - 1;
     if (++frame == 1) next = getenv("EF_KEYS"), cmd = getenv("EF_CMD");
@@ -116,6 +118,7 @@ void IN_Frame(void) {
 }
 // sound: 22050 Hz stereo, taken at real time's pace and thrown away
 static byte ring[16384 * 2];
+long ef_host_heard;  // samples written to RT_PCM
 qboolean SNDDMA_Init(void) {
     dma.channels = 2, dma.samples = 16384, dma.submission_chunk = 1, dma.samplebits = 16, dma.speed = 22050;
     dma.fullsamples = dma.samples / dma.channels;
@@ -131,7 +134,7 @@ int  SNDDMA_GetDMAPos(void) {
         static int  was;
         static FILE *out;  // RT_PCM=<file>: what is heard, 22050 Hz, 16 bits, stereo
         if (getenv("RT_PCM") && (out || (out = fopen(getenv("RT_PCM"), "wb"))))
-            for (; was != pos; was = (was + 1) & 16383) fwrite(ring + was * 2, 2, 1, out);
+            for (; was != pos; was = (was + 1) & 16383) fwrite(ring + was * 2, 2, 1, out), ef_host_heard++;
         return pos;
     }
     if (cls.framecount != last && clc.state == CA_ACTIVE) {

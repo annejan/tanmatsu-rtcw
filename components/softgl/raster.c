@@ -1379,6 +1379,40 @@ static void fog_over(tiles_t* tl, const band_t* band, int y0, int rows, const st
     }
 }
 
+// A film's picture, made smaller: each pixel from four, and the last bits as a pattern, for films are dark.
+#define FILM_W 512
+static void film(const band_t* b, int y0, int rows, const state_t* st) {
+    const int       w = 1 << st->t0.lw, h = 1 << st->t0.lh, to_w = st->sx1 - st->sx0, to_h = st->sy1 - st->sy0;
+    const uint32_t* const from = (const uint32_t*)st->t0.data;
+    const uint32_t  step = ((uint32_t)w << 16) / to_w, M = 0xff00ff;
+    uint32_t* const row = (uint32_t*)b->keep;  // nothing else is drawn with a film
+    _Static_assert(SGL_BAND_ROWS * SGL_MAX_W * 2 >= (FILM_W + 1) * 4, "room for a row");
+    if (w > FILM_W) return;
+    for (int y = y0 > st->sy0 ? y0 : st->sy0; y < y0 + rows && y < st->sy1; y++) {
+        int at = ((2 * (y - st->sy0) + 1) * h * 128) / to_h - 128;
+        if (at < 0) at = 0;
+        if (at > (h - 1) * 256 - 1) at = (h - 1) * 256 - 1;
+        const uint32_t *p = from + (at >> 8) * w, *q = p + w;
+        const uint32_t  down = (at & 255) >> 4, up = 16 - down;
+        for (int i = 0; i < w; i++) {
+            const uint32_t e = p[i], g = q[i];
+            row[i] = (((e & M) * up + (g & M) * down) >> 4 & M) | (((e >> 8 & 255) * up + (g >> 8 & 255) * down) << 4 & 0xff00);
+        }
+        row[w] = row[w - 1];
+        uint16_t*       c = b->colour + (y - y0) * sgl_w + st->sx0;
+        const uint16_t* d = dither[y & 3];
+        uint32_t        x = step > 65536 ? (step - 65536) / 2 : 0;
+        for (int i = 0; i < to_w; i++, x += step) {
+            const uint32_t k = x >> 16, right = x >> 12 & 15, left = 16 - right, e = row[k], f = row[k + 1];
+            const uint32_t rb = (e & M) * left + (f & M) * right;  // 8 bits and 4 behind the point, each
+            const uint32_t g = (e >> 8 & 255) * left + (f >> 8 & 255) * right;
+            // 5 bits are left of red and blue, 6 of green: less than one step of these is added, and 255 stays the most
+            const uint32_t o = d[i & 3], r = (rb & 0xffff) + o * 8, l = (rb >> 16) + o * 8, n = g + o * 4;
+            c[i] = (uint16_t)(((r - (r >> 5)) << 4 & 0xf800) | ((n - (n >> 6)) >> 1 & 0x7e0) | (l - (l >> 5)) >> 7);
+        }
+    }
+}
+
 #ifdef SGL_CHECK  // on the PC: every band is drawn without hidden() too, which must not change a pixel
 #include <stdio.h>
 static bool     draw_all;
@@ -1422,7 +1456,12 @@ static uint32_t draw_band(const frame_t* f, int band, const band_t* out) {
             continue;
         }
         if (st->cmd == CMD_FOG) {
+            if (draw_all) memset(tiles.old, 1, sizeof tiles.old);  // nobody kept the table up to date
             fog_over(&tiles, out, y0, y1 - y0, st, &f->fogs[st->fog]);
+            continue;
+        }
+        if (st->cmd == CMD_FILM) {
+            film(out, y0, y1 - y0, st);
             continue;
         }
         if (st->cmd == CMD_CLEAR && behind) {  // only what shows

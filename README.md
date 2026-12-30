@@ -14,7 +14,9 @@ shown twice as large.
   level itself.
 - Saving and loading: nine places, a quick save, and one for each level reached. "Continue" goes on where you stopped.
 - The badge's own keys, a USB mouse and a USB gamepad. Every menu is made for the keys alone, the gamepad alone and the mouse alone.
-- Not there: fog, the films (the game goes on without them), multiplayer, other languages than English.
+- Fog, by distance and in rooms. **Sound and picture** in the menu switches it off, which makes some places a little faster.
+- The film at the start, if you copy it: once at the first start, and then from the menu.
+- Not there: multiplayer, other languages than English, and the two short films that ran behind the menus.
 - Textures have half the size of the original, and the picture is coarser than on a PC.
 
 **How far it was tested.** On the badge, by script: `escape1`, `escape2`, `tram`, `village1`, `crypt1`, `crypt2`, `church`, `boss1`,
@@ -50,7 +52,7 @@ python3 tanmatsu-rtcw/tools/convert.py "/path/to/Return to Castle Wolfenstein" /
 ```
 
 - The first folder is the one where the game is installed, the second the SD card in a card reader, or any other folder to copy from later.
-- It takes under a minute on two cores of a PC when it writes to a disk (measured), longer to a card, and about 750 MB of memory (measured with `-j 2`; with more processes it takes more). It writes 679 MB. The game's own files are
+- It takes under a minute on two cores of a PC when it writes to a disk (measured), longer to a card, and about 750 MB of memory (measured with `-j 2`; with more processes it takes more). It writes 735 MB. The game's own files are
   only read.
 - Tested with the files of Steam on openSUSE, with Python 3.13, numpy 2.5 and Pillow 13. Not tested: GOG's edition, whose files were not at
   hand (names in capitals are no problem), Windows, macOS, the original CDs, editions in other languages.
@@ -62,7 +64,14 @@ Then the card has:
 /sd/rtcw/main/textures.bin     pictures, 31 MB
 /sd/rtcw/main/sounds.bin       effects and voices, 57 MB
 /sd/rtcw/main/sounds1.bin      music, 10 MB
+/sd/rtcw/main/video/wolfintro.roq   the film at the start, 56 MB; the game runs without it
 /sd/rtcw/main/save/            made by the app: your saved games
+```
+
+**From 0.1.0 to 0.2.0:** the files on your card stay as they are, and so do your saved games. Only the film is new. To make it alone:
+
+```
+python3 tanmatsu-rtcw/tools/convert.py "/path/to/Return to Castle Wolfenstein" /path/to/the/SD/card --parts film
 ```
 
 These files are made from the game, so they are for you alone: do not pass them on.
@@ -83,7 +92,7 @@ These files are made from the game, so they are for you alone: do not pass them 
 | Weapon | 1 to 9, Tab, [ and ] | L1, R1 | wheel |
 | Use the thing you carry, choose it | ' , comma and full stop | down, left and right on the cross | |
 | Notebook | N | Back | |
-| Skip a scene | Space | A | click |
+| Skip a scene or the film | Space, Enter, Esc | A, B | click |
 | Quick save, quick load | F2 (orange triangle), F3 (yellow square) | in the menu | |
 | Menu | Esc or the power button | Start | |
 | In the menus: choose, press, back | arrows, Enter, Esc | cross, A, B | move, left |

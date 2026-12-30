@@ -349,6 +349,88 @@ The way from level to level is the game's own event at the end of each level, se
 - **Saved games**: folder (`/sd/rtcw/main/save`) and `SAVE_VERSION` are those of the test build. Places 1, 2, 3, 5 and 8 of milestone 6, made on the PC, load. Not tried: saves made on the badge.
 - **Build**: a fresh clone with `tools/getengine.sh` and `make release` gives an app of 2,266,832 bytes. The release binary was started on the badge on 2026-12-30 and then played by hand there: "runs (pretty good)". The build is reproducible: a second one of the same folder differs only in the version text (`git describe`; "1" before the first commit) and the checksums that follow from it.
 
+## 0.2: fog and the film
+
+### Fog
+
+The game has two kinds. **By distance** (`GL_FOG`), set by the sky shader or by the level's script (`R_SetFog()`): linear in `dark`, `dig` (0 to 2400), `norway` and `tram` (0 to 2700), exponential in nearly
+all others, from .001 a unit in `village1` over .000375 in `escape1` to .00002 in `boss2`, `xlabs` and `assault`. **Volumes** (`RB_FogPass()`): `boss2`, `castle`, `church` (3), `crypt1` (3), `crypt2` (7), `dam`,
+`dig`, `escape1` and the scenes 1, 6, 9, 11, 14 and 19. 0.1.0 had no fog by distance, and drew the volumes from a picture of 4 bits.
+
+- **By distance**: once over the picture, from the depth of each pixel, after all that hides what is behind it (`sgl_fog()`, `RB_FogOver()`). A table gives the part of the fog for 1024 depths and is kept from picture to picture. Tiles that are too near
+  are left out, tiles where the fog is nearly the same everywhere get one value. Eight pixels at a time with the vector unit; `vec_test.c` compares it with C at the start and logs "vector light on, fog on".
+- **What is drawn after it** (glass, smoke, trees, decals) gets the fog at its corners. In thick fog that is not enough for a tree that is black at its trunk and see-through at its edge: it is drawn a second time as a
+  veil in the fog's colour, with the alpha of its texture. The veil is left out where the fog is so dark or so thin that nobody sees it (`THICK`).
+- **Volumes**: the length of the way through the fog comes from the corners as before; the curve is now a table of 257 values (`sgl_fog_curve()`), not a picture.
+- The last bits are a pattern of 4x4 (dither), of the empty picture too: a fog that ends in the clear colour would show an edge.
+- **Far away**: behind the end of a linear fog all has the fog's colour, so whole parts of the level are left out there (a fifth plane of the view, `tr_main.c`). The original does the same with its far plane, triangle by triangle.
+- The sky: the original draws fog on it as at the distance of its box (`sgl_fog_sky()`), but not on sky shaders with `nofog` (`boss1`).
+- **The reference** is iortcw at the same commit, built for the PC with Mesa's software OpenGL. `host/views.c`, built into both, makes pictures from the same places (`RT_VIEWS`). 27 levels, 4 to 6 places each, compared by eye: the fog has the same place, colour and strength. Known differences: our picture is brighter in general, as in 0.1.0
+  (the reference runs in a window, without the doubled light of the original's full screen); dark walls are a little greener (565 cuts the last bits down); the line of trees in `dam` can be seen against its sky.
+- Not compared: fog under water, smoke in fog, the change of the fog by a script while playing (`target_fog` in `tram` and `boss2`). They ran in the test of the whole game.
+
+**What it costs** (measured in the simulator of the badge's processor: the drawing of a picture on both cores together, M instructions, mean of the 4 to 6 places in a level; `tools/raster/price.sh`). "Off" is 0.2 with the menu's fog off, which leaves out the volumes too; 0.1.0 always drew those.
+
+| Level | Fog on | Off | 0.1.0 | On against off | On against 0.1.0 | Worst place against 0.1.0 |
+|---|---|---|---|---|---|---|
+| `assault` | 15.5 | 15.1 | 15.0 | +3% | +3% | +6% |
+| `baseout` | 14.2 | 12.7 | 12.6 | +12% | +13% | +25% |
+| `boss1` | 17.4 | 17.2 | 17.1 | +1% | +2% | +4% |
+| `boss2` | 20.4 | 19.6 | 20.4 | +4% | -0% | +1% |
+| `castle` | 16.4 | 14.3 | 16.5 | +15% | -1% | +1% |
+| `chateau` | 14.0 | 12.6 | 12.6 | +11% | +11% | +23% |
+| `church` | 19.5 | 18.8 | 19.9 | +4% | -2% | +0% |
+| `crypt1` | 20.7 | 17.4 | 19.2 | +19% | +8% | +15% |
+| `crypt2` | 12.9 | 11.2 | 12.4 | +16% | +4% | +22% |
+| `cutscene1` | 17.2 | 12.7 | 18.6 | +36% | -7% | +5% |
+| `dam` | 18.2 | 16.3 | 16.5 | +12% | +10% | +32% |
+| `dark` | 25.3 | 25.7 | 26.0 | -1% | -3% | +0% |
+| `dig` | 14.4 | 13.1 | 13.9 | +11% | +4% | +6% |
+| `end` | 19.8 | 19.4 | 19.2 | +2% | +3% | +5% |
+| `escape1` | 24.9 | 22.3 | 24.3 | +12% | +3% | +10% |
+| `escape2` | 11.2 | 10.3 | 10.3 | +9% | +9% | +12% |
+| `factory` | 9.3 | 9.1 | 9.1 | +3% | +3% | +24% |
+| `forest` | 30.5 | 30.2 | 30.1 | +1% | +1% | +2% |
+| `norway` | 10.0 | 9.3 | 9.7 | +7% | +3% | +7% |
+| `rocket` | 12.4 | 11.6 | 11.6 | +7% | +8% | +12% |
+| `sfm` | 12.2 | 11.7 | 11.6 | +4% | +5% | +9% |
+| `swf` | 10.5 | 9.7 | 9.7 | +8% | +9% | +13% |
+| `trainyard` | 14.7 | 14.0 | 13.9 | +5% | +6% | +10% |
+| `tram` | 11.6 | 10.7 | 11.1 | +8% | +5% | +6% |
+| `village1` | 10.3 | 9.6 | 9.6 | +7% | +8% | +12% |
+| `village2` | 9.5 | 9.5 | 9.5 | +0% | +0% | +0% |
+| `xlabs` | 15.7 | 15.8 | 15.6 | -1% | +1% | +2% |
+
+This is the drawing alone; the game's tick and the list of the picture come on top and do not change, so the loss in pictures a second is smaller. More than 10% of the drawing against "off": `baseout`, `castle`, `chateau`, `crypt1`, `crypt2`, `cutscene1`, `dam`, `dig`, `escape1`. So the menu has a row, "Sound and picture", "Fog". In `dark` the fog is a gain, for less of the level is drawn (5.1 thousand cache lines instead of 6.3).
+
+### The film
+
+- Of the films in the game's files only three are of the single-player game: `video/wolfintro.RoQ` (512x256, 24 pictures a second, 172.6 s, 55.6 MB) and the loops behind two menus, `menu.roq` (4.9 MB) and `menu2.roq` (7.6 MB). The original plays the
+  first at every start of the program, before the menu, not at "New game". Here: at the first start with the film on the card, and then from the menu, "Film".
+- The menu loops are left out. They would cost no memory while playing, but our menus are other ones with the game's still pictures, and each loop would read and decode all the time that a menu is open.
+- **The file is copied as it is**, 322 KB a second, 575 KB in the busiest second. The engine's own decoder (`cl_cin.c`) is fast enough, so the converter need not make it smaller.
+- Drawing: the original makes a texture of each picture, and ours can be 256 pixels wide at the most. `sgl_film()` instead makes the picture smaller straight from the decoder's 32-bit buffer into the bands, on both cores: 400x169 in the middle of the screen, the proportions of the original (640x270 on a screen of 4:3). `r_gamma` is worked into the colours of the film.
+- **The sound is the clock**: a picture is due when the sound that came with it is heard. The film brings the sound of its first 8 pictures at once, 333 ms, which is the reserve for a slow read. If the sound ever runs out, the rest of the film is later by the same time.
+  Measured on the PC over the whole film: 4142 of 4142 pictures shown, the sound equal to `ffmpeg`'s from beginning to end, and at 21 places the picture 33 to 72 ms behind the sound (at 3 of them the picture stands still, and its number cannot be told).
+- Price of a picture, in the simulator of the badge's processor (`tools/raster/film.sh`): decoding 2.0 M instructions and 7.9 thousand cache lines in a usual second, 2.3 M in the busiest; drawing 5.8 M on both cores together. **Estimated** from that: 9 ms for decoding and 9 ms for drawing, 5 ms for reading in the busiest second, of the 41.7 ms that a picture has. Not measured on the badge.
+- Memory: 3.2 MB while it plays, 8.8 MB stay free (PC, the badge's heap). All of it is free again afterwards.
+- A film that was only copied in part ends where it ends, and the menu comes (tried with the first 3 MB).
+- Skipping was tried with Space, Enter, Esc, a click, A, B and Start of the pad and the power button (PC).
+
+### The start and what ends it
+
+`main/start.c` from tanmatsu-blakestone: each step of the start has a mark in RTC memory and a limit of 20 s. After a step that hangs, a crash, or a game that stands still for 60 s (the port kit's stall detector, which needs `CONFIG_FREERTOS_USE_TRACE_FACILITY` and was
+off in the release of 0.1.0), the next start only writes `/sd/rtcw/crash.txt` and goes to the launcher. Not tried on the badge here; the same code passed there in tanmatsu-blakestone.
+
+### Tests of 0.2 (all on the PC)
+
+- The whole game by script, all levels and scenes with their 26 saves and loads, fog on and the film among the files: every save compared equal, no line with BAD. Least free in the badge's heap model 1.09 MB (`dam`, while it loads), 1.24 MB in play (`village2`); 5 KB less than 0.1.0 on average, 47 KB at the most.
+- Saved games of 0.1.0 (made on the PC, five places) load.
+- Without the film's file nothing changes: no row in the menu, no film at the start. With it: once at the first start, not at the second (seen by which file the program has open).
+- Address sanitizer: film, skip, "New game", fog on and off, a fight of five, `crypt1`, `dam`, `tram`, `dark`: no fault.
+- `SGL_CHECK` (each band drawn again without `hidden()`), all 27 levels: no pixel differs. It first told of differences in `chateau`, `escape1` and `trainyard`, but the check itself was wrong: without `hidden()` nobody keeps the table that `fog_over()` reads.
+- The trace facility: its cost in speed cannot be measured on the PC. It adds counting to each switch of tasks, and the game has few. The badge must tell.
+
 ## Open questions
 
 
@@ -357,7 +439,8 @@ The way from level to level is the game's own event at the end of each level, se
 - Where 0.45 MB of the memory table goes on the badge.
 - Do the poses and sounds come in time from the card? On the PC the first picture of a view asks for up to 92 pages of 8 KB in `escape1`, 173 in `dam`.
 - The seam of the one panel buffer: how it looks while turning.
-- Fog and films are not done. `escape1`, `escape2`, `tram`, `village1`, `dam`, `swf`, `crypt1`, `crypt2`, `church` and `boss1` ran on the badge by script, all others on the PC only.
+- What do fog and the film cost on the badge? See "0.2": the figures are from the PC and the simulator.
+- `escape1`, `escape2`, `tram`, `village1`, `dam`, `swf`, `crypt1`, `crypt2`, `church` and `boss1` ran on the badge by script, all others on the PC only.
 - The sound of the badge: music and voices were only heard as numbers on the PC (the music is the original's, correlation 0.998).
 - A real pad and a real mouse on the badge.
 - Checked: `escape1`, `swf`, `dam` and `village2` have the same pictures as before the changes within what two runs of one build differ (33 to 66 dB).
@@ -419,3 +502,10 @@ The way from level to level is the game's own event at the end of each level, se
 - Name a test folder for what is in it. A folder `gog` with links to Steam's files, made to try file names in capitals, was taken for GOG's edition hours later, and "both shops tested" stood in the README for a while. `ls -l` on the inputs before a claim about them. Source: this file, "0.1.0". Badge: no. Belongs: release.md.
 - Look which core is the slower one in each place before saving time on the other: sound and tags took 2 to 4 ms less in `dam` and `swf`, and the pictures a second stayed the same, as the engine's core then waited longer for the drawing. Source: this file, "Speed", milestone 7. Badge: yes. Belongs: symptoms/6-slow.md.
 - Keep the ELF of a release beside its binary before the build folder goes. It could be made again here only because the build is reproducible and the folder was the same; the version text from `git describe` had changed with the first commit and had to be put back (`version.txt`). The app's description in the binary has the ELF's checksum to compare with. Source: this file, "0.1.0". Badge: no. Belongs: release.md.
+- Fog by distance does not have to be in every drawing loop. One pass over the depth, after all that hides what is behind it, costs the same for each picture, and tiles that are near cost nothing. Only what is see-through needs the fog at its corners. Source: `raster.c`, `fog_over()`. Badge: no. Belongs: engines, id Tech 3.
+- A depth of 0 can be "far" or "nothing was drawn". A tile that is left out because its farthest depth has no fog must not be one with a hole: all trees in front of the sky lost their fog. Source: `raster.c`, `fog_over()`. Badge: no. Belongs: symptoms, wrong picture.
+- To compare a software renderer with the original, build the original engine for the PC with Mesa's software OpenGL and put one small file into both that makes pictures from the same places. By eye, side by side, it showed four faults that no number did. Source: `host/views.c`. Badge: no. Belongs: diagnostics.md.
+- Before you write a player for a film, price the engine's own decoder in the simulator. Here only the way to the screen had to change: the engine's went through a texture, and the software GL has none that wide. Source: `cl_cin.c`, `sgl_film()`. Badge: no. Belongs: engines, id Tech 3.
+- Let the sound be the clock of a film, and look how much sound the file brings with its first picture: that is the reserve for a slow card. Source: `cl_cin.c`, `CIN_RunCinematic()`. Badge: no. Belongs: audio.md.
+- Test the sound of a film by its place: write down what is heard, look for each second of it in the film's own sound, and for each picture in the film's pictures. The difference of the two is the fault that an ear would hear. Source: this file, "The film". Badge: no. Belongs: audio.md.
+- Look in the code where the original plays its film. The task said "New game"; it is the start of the program. Source: `common.c`, `Com_Init()`. Badge: no. Belongs: engines, id Tech 3.
