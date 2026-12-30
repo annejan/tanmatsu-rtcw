@@ -403,6 +403,16 @@ all others, from .001 a unit in `village1` over .000375 in `escape1` to .00002 i
 
 This is the drawing alone; the game's tick and the list of the picture come on top and do not change, so the loss in pictures a second is smaller. More than 10% of the drawing against "off": `baseout`, `castle`, `chateau`, `crypt1`, `crypt2`, `cutscene1`, `dam`, `dig`, `escape1`. So the menu has a row, "Sound and picture", "Fog". In `dark` the fog is a gain, for less of the level is drawn (5.1 thousand cache lines instead of 6.3).
 
+**On the badge** (2026-12-30, by script, the same turn on the spot and then a fight; median pictures a second, and the slowest tenth):
+
+| Level | Turning, fog on | Off | Fight, fog on | Off |
+|---|---|---|---|---|
+| `crypt1` | 15.8, 13.0 | 16.4, 14.7 | 14.1, 13.1 | 14.7, 13.0 |
+| `crypt2` | 27.0, 18.5 | 28.5, 19.5 | 22.0, 20.0 | 22.4, 20.6 |
+| `dam` (no soldier fought) | 20.7, 8.6 | 21.0, 9.0 | 27.4, 23.8 | 27.2, 24.2 |
+
+So fog costs 0 to 5% of the median there, in the levels where the drawing alone costs 12 to 19% more. The view is not the same to the pixel in both parts, so 2% means nothing. `dam`'s slow tenth is as slow without fog. The other levels of the script did not run: see "Too few places for open files".
+
 ### The film
 
 - Of the films in the game's files only three are of the single-player game: `video/wolfintro.RoQ` (512x256, 24 pictures a second, 172.6 s, 55.6 MB) and the loops behind two menus, `menu.roq` (4.9 MB) and `menu2.roq` (7.6 MB). The original plays the
@@ -412,7 +422,9 @@ This is the drawing alone; the game's tick and the list of the picture come on t
 - Drawing: the original makes a texture of each picture, and ours can be 256 pixels wide at the most. `sgl_film()` instead makes the picture smaller straight from the decoder's 32-bit buffer into the bands, on both cores: 400x169 in the middle of the screen, the proportions of the original (640x270 on a screen of 4:3). `r_gamma` is worked into the colours of the film.
 - **The sound is the clock**: a picture is due when the sound that came with it is heard. The film brings the sound of its first 8 pictures at once, 333 ms, which is the reserve for a slow read. If the sound ever runs out, the rest of the film is later by the same time.
   Measured on the PC over the whole film: 4142 of 4142 pictures shown, the sound equal to `ffmpeg`'s from beginning to end, and at 21 places the picture 33 to 72 ms behind the sound (at 3 of them the picture stands still, and its number cannot be told).
-- Price of a picture, in the simulator of the badge's processor (`tools/raster/film.sh`): decoding 2.0 M instructions and 7.9 thousand cache lines in a usual second, 2.3 M in the busiest; drawing 5.8 M on both cores together. **Estimated** from that: 9 ms for decoding and 9 ms for drawing, 5 ms for reading in the busiest second, of the 41.7 ms that a picture has. Not measured on the badge.
+- Price of a picture, in the simulator of the badge's processor (`tools/raster/film.sh`): decoding 2.0 M instructions and 7.9 thousand cache lines in a usual second, 2.3 M in the busiest; drawing 5.8 M on both cores together. The estimate from that was 9 ms for decoding.
+- **On the badge** (2026-12-30, the whole film): 4128 of 4142 pictures shown, the sound came too late once. Reading 4.2 ms a picture, at most 88.7; decoding 20.5 ms, at most 70.2; of the 41.7 ms that a picture has. So the estimate for decoding was less than half of the truth.
+  The screen is drawn about 50 times a second, so most pictures of the film are drawn twice, at 12 to 14 ms on each core. To draw only the new ones may save some of the 14 that were left out; not tried.
 - Memory: 3.2 MB while it plays, 8.8 MB stay free (PC, the badge's heap). All of it is free again afterwards.
 - A film that was only copied in part ends where it ends, and the menu comes (tried with the first 3 MB).
 - Skipping was tried with Space, Enter, Esc, a click, A, B and Start of the pad and the power button (PC).
@@ -444,14 +456,14 @@ Measured on the PC, all 32 levels, with 20 places:
 | the four of `tools/convert.py` | 5 in every level at the most: 0.1.0 is not hit |
 | the 13 of the test builds | 10: `boss2`, `dark`, `end`; 9: `castle`, `chateau`, `cutscene11`, `dig`, `factory`, `norway`, `village2`, `xlabs`; 7 or 8: the other 21 |
 
-Now there are 20 places (3 KB of PSRAM more), and the message names the cause: no place, cannot open (with the errno), or compressed in its pak. The engine holds each pak open once more, so the most is 18 files with the card of the test builds (10 and 8), and one or two for music and speech, of the 32 that the mount allows.
+Now there are 20 places (3 KB of PSRAM more), and the message names the cause: no place, cannot open (with the errno), or compressed in its pak. The engine holds each pak open once more, and opens some once more for music and speech. The most in the run of the whole game was 25 paks and `.bin` files at one time, looked up five times a second; with `shaders.txt` and the log that is 27 of the 32 that the mount allows.
 
 The PC did not see it for three reasons, all gone now: a pose that could not be opened came from a copy in memory without a word, `cache/shaders.txt` took no place, and the last run of the whole game had the converter's files, not those of the badge's card.
 `host/null.c` also sets the badge's limit for open files. With 8 places the PC stops at the same model as the badge. A script prints the open files of each level: "card: chateau: 9 of 20 files".
 
 ### Tests of 0.2 (all on the PC)
 
-- The whole game by script, all levels and scenes with their 26 saves and loads, fog on and the film among the files: every save compared equal, no line with BAD. Least free in the badge's heap model 1.09 MB (`dam`, while it loads), 1.24 MB in play (`village2`); 5 KB less than 0.1.0 on average, 47 KB at the most.
+- The whole game by script, all levels and scenes with their 26 saves and loads, fog on: every save compared equal, no line with BAD. Two runs: with the converter's files and the film, and with the 13 files of the badge's card and its limit for open files. Least free in the badge's heap model 1.09 MB (`dam`, while it loads), 1.24 MB in play (`village2`); 5 KB less than 0.1.0 on average, 47 KB at the most.
 - Saved games of 0.1.0 (made on the PC, five places) load.
 - Without the film's file nothing changes: no row in the menu, no film at the start. With it: once at the first start, not at the second (seen by which file the program has open).
 - Address sanitizer: film, skip, "New game", fog on and off, a fight of five, `crypt1`, `dam`, `tram`, `dark`: no fault.
@@ -466,7 +478,7 @@ The PC did not see it for three reasons, all gone now: a pose that could not be 
 - Where 0.45 MB of the memory table goes on the badge.
 - Do the poses and sounds come in time from the card? On the PC the first picture of a view asks for up to 92 pages of 8 KB in `escape1`, 173 in `dam`.
 - The seam of the one panel buffer: how it looks while turning.
-- What do fog and the film cost on the badge? See "0.2": the figures are from the PC and the simulator.
+- What does fog cost on the badge in `chateau`, `dark`, `escape1`, `norway`, `village1`, `castle` and `swf`? See "0.2".
 - `escape1`, `escape2`, `tram`, `village1`, `dam`, `swf`, `crypt1`, `crypt2`, `church` and `boss1` ran on the badge by script, all others on the PC only.
 - The sound of the badge: music and voices were only heard as numbers on the PC (the music is the original's, correlation 0.998).
 - A real pad and a real mouse on the badge.
