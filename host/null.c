@@ -1,5 +1,7 @@
 // From tanmatsu-eliteforce, host/null.c (99c8a7b).
 // The platform for the scout's PC build: no window, no input, sound mixed and thrown away.
+#include <dirent.h>
+#include <sys/resource.h>
 #include <dlfcn.h>
 #include <unistd.h>
 #include <execinfo.h>
@@ -167,7 +169,16 @@ static int speaker = 100;
 void ef_sound_start(void) { ef_sound_longest_us = 0; }
 void ef_sound_report(const char *part) { printf("AUTORUN %s: sound: the longest look after it %.1f ms\n", part, ef_sound_longest_us / 1000.); }
 int  ef_sound_volume(int percent) { return percent < 0 ? speaker : (speaker = percent); }
+// The badge's limit for open files (main.c mounts the card with 32, and the log has one of them), with the PC's two sockets on top
+static void open_files(void) {
+    int n = 0; DIR *d = opendir("/proc/self/fd");
+    while (d && readdir(d)) n++;
+    if (d) closedir(d), n -= 3;  // ".", ".." and the folder itself
+    const struct rlimit most = {n + 31 + 2, n + 31 + 2};
+    setrlimit(RLIMIT_NOFILE, &most);
+}
 int main(int argc, char **argv) {
+    open_files();
     static char line[MAX_STRING_CHARS];
     Q_strncpyz(bin, Sys_Dirname(strdup(argv[0])), sizeof bin);
     for (int n = 1; n < argc; n++) {

@@ -7453,7 +7453,7 @@
  
 --- code/qcommon/ef_card.c
 +++ code/qcommon/ef_card.c
-@@ -0,0 +1,285 @@
+@@ -0,0 +1,315 @@
 +// Data that stays on the card and is read a part at a time.
 +//
 +// The poses of the crew are 8 to 38 MB a mission. A model that lies in its pak without compression (tools/pack.py) is
@@ -7464,10 +7464,13 @@
 +#include "ef_card.h"
 +#include <stdlib.h>
 +#include <fcntl.h>
++#include <errno.h>
 +#include <unistd.h>
 +
 +#define MAX_CARDS 300
-+#define MAX_CARD_FILES 8
++// The files that stay open here: the ready pictures and sounds (READY_PAKS each), the shader texts, and each pak with a soldier of the
++// level in it. With eight paks that is 17. The mount allows 32 files (main.c), and the engine itself holds each pak open once more.
++#define MAX_CARD_FILES 20
 +static struct { char path[MAX_OSPATH]; int fd, users; } files[MAX_CARD_FILES];
 +static struct { byte *copy; int file, offset, size; qboolean used; } cards[MAX_CARDS];
 +int card_reads, card_bytes, card_usec;
@@ -7570,13 +7573,24 @@
 +	return -1;
 +}
 +
-+static int Card_File( const char *path ) {
++// Why the last Card_FromPak() or Card_Keep() gave -1
++static char card_fault[MAX_OSPATH + 80];
++const char *Card_Fault( void ) { return card_fault; }
++
++static int Card_File( const char *path, qboolean copy ) {	// copy: the PC's stand-in for a file on the card, which takes a place as there
 +	int i, at = -1;
 +	for ( i = 0; i < MAX_CARD_FILES; i++ ) {
 +		if ( files[i].users && !strcmp( files[i].path, path ) ) { files[i].users++; return i; }
 +		if ( !files[i].users && at < 0 ) at = i;
 +	}
-+	if ( at < 0 || ( files[at].fd = open( path, O_RDONLY ) ) < 0 ) return -1;
++	if ( at < 0 ) {
++		Com_sprintf( card_fault, sizeof( card_fault ), "no place for one more file, %i are open: %s", MAX_CARD_FILES, path );
++		return -1;
++	}
++	if ( ( files[at].fd = copy ? -1 : open( path, O_RDONLY ) ) < 0 && !copy ) {
++		Com_sprintf( card_fault, sizeof( card_fault ), "cannot open, errno %i: %s", errno, path );
++		return -1;
++	}
 +	Q_strncpyz( files[at].path, path, sizeof( files[at].path ) );
 +	files[at].users = 1;
 +	return at;
@@ -7585,10 +7599,13 @@
 +int Card_FromPak( const char *qpath, int offset, int size ) {
 +	char path[MAX_OSPATH];
 +	int at, c;
-+	if ( !FS_StoredAt( qpath, path, &at ) ) return -1;
++	if ( !FS_StoredAt( qpath, path, &at ) ) {
++		Com_sprintf( card_fault, sizeof( card_fault ), "not there, or compressed in its pak" );
++		return -1;
++	}
 +	c = Card_New();
 +	cards[c].offset = at + offset, cards[c].size = size;
-+	if ( ( cards[c].file = Card_File( path ) ) < 0 ) { cards[c].used = qfalse; return -1; }
++	if ( ( cards[c].file = Card_File( path, qfalse ) ) < 0 ) { cards[c].used = qfalse; return -1; }
 +	return c;
 +}
 +
@@ -7596,6 +7613,7 @@
 +	const int c = Card_New();
 +	cards[c].size = size;
 +#ifndef ESP_PLATFORM
++	if ( ( cards[c].file = Card_File( va( "cache/%s", name ), qtrue ) ) < 0 ) { cards[c].used = qfalse; return -1; }
 +	cards[c].copy = ef_uncounted_malloc( size + 1 );
 +	Com_Memcpy( cards[c].copy, data, size );
 +#else
@@ -7617,7 +7635,7 @@
 +		if ( !ok ) { cards[c].used = qfalse; return -1; }
 +		Com_Printf( "%s written: %i bytes\n", path, size );
 +	}
-+	if ( ( cards[c].file = Card_File( path ) ) < 0 ) { cards[c].used = qfalse; return -1; }
++	if ( ( cards[c].file = Card_File( path, qfalse ) ) < 0 ) { cards[c].used = qfalse; return -1; }
 +#endif
 +	return c;
 +}
@@ -7646,8 +7664,20 @@
 +void Card_Close( int c ) {
 +	if ( c < 0 || !cards[c].used ) return;
 +	if ( cards[c].copy ) ef_uncounted_free( cards[c].copy );
-+	if ( cards[c].file >= 0 && !--files[cards[c].file].users ) close( files[cards[c].file].fd );
++	if ( cards[c].file >= 0 && !--files[cards[c].file].users && files[cards[c].file].fd >= 0 ) close( files[cards[c].file].fd );
 +	cards[c].used = qfalse;
++}
++
++// A line with the files that are open, for the tests
++void Card_Files( const char *when ) {
++	int i, n = 0;
++	char line[600] = "";
++	for ( i = 0; i < MAX_CARD_FILES; i++ ) {
++		if ( !files[i].users ) continue;
++		n++;
++		Q_strcat( line, sizeof( line ), va( " %s", strrchr( files[i].path, '/' ) ? strrchr( files[i].path, '/' ) + 1 : files[i].path ) );
++	}
++	Com_Printf( "card: %s: %i of %i files:%s\n", when, n, MAX_CARD_FILES, line );
 +}
 +
 +int Ready_Open( ready_t *r, const char *name, int magic, int size, int keys ) {
@@ -7741,11 +7771,13 @@
 +}
 --- code/qcommon/ef_card.h
 +++ code/qcommon/ef_card.h
-@@ -0,0 +1,51 @@
+@@ -0,0 +1,53 @@
 +// Data that stays on the card: poses of the crew, texts of the shaders. See ef_card.c.
 +#ifndef EF_CARD_H
 +#define EF_CARD_H
 +int  Card_FromPak( const char *qpath, int offset, int size );	// a part of a file that lies unpacked in a pak or in a folder; -1 if it does not
++const char *Card_Fault( void );	// why it gave -1
++void Card_Files( const char *when );	// a line with the files that are open
 +int  Card_Keep( const char *name, const void *data, int size );	// writes data to a file of this name, unless the file has it already; -1 if it cannot
 +void Card_Read( int card, int offset, void *to, int size );
 +void Card_Close( int card );
@@ -11590,13 +11622,13 @@
 +	s->frames = frames, s->frameSize = frameSize, s->size = frames * frameSize;
 +	s->card = Card_FromPak( name, offset, s->size );
 +#ifndef ESP_PLATFORM
-+	if ( s->card < 0 ) {	// the owner's own pak, with all of it packed
++	if ( s->card < 0 && strstr( Card_Fault(), "compressed" ) ) {	// the owner's own pak, with all of it packed; the badge's other faults are faults here too
 +		byte *file;
 +		if ( ri.FS_ReadFile( name, (void **)&file ) >= offset + s->size ) s->card = Card_Keep( name, file + offset, s->size );
 +		if ( file ) ri.FS_FreeFile( file );
 +	}
 +#endif
-+	if ( s->card < 0 ) ri.Error( ERR_DROP, "The poses of %s are not on the card as they should be", name );
++	if ( s->card < 0 ) ri.Error( ERR_DROP, "The poses of %s cannot be read: %s", name, Card_Fault() );
 +	n = ( s->size + PAGE - 1 ) / PAGE;
 +	s->where = ri.Hunk_Alloc( n * sizeof( short ), h_low );
 +	for ( i = 0; i < n; i++ ) s->where[i] = -1;

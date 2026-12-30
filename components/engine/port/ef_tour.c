@@ -24,6 +24,7 @@
 //
 // The file is renamed before the run, and so a crash cannot start it again. The last line of a run is "AUTORUN done".
 #include "client/client.h"
+#include "qcommon/ef_card.h"
 
 #include <stdlib.h>
 #include "softgl.h"
@@ -174,6 +175,7 @@ void ef_tour_end(const char* why) {
 static int by_time(const void* a, const void* b) { return *(const uint16_t*)a - *(const uint16_t*)b; }
 
 static void start_map(void) {
+    if (map[0]) Card_Files(map);  // soldiers that came later are in it
     if (at >= num_lines) {
         ef_tour_end("all maps seen");
         return;
@@ -379,6 +381,7 @@ void ef_tour_frame(void) {
         views         = ef_world_views;
         first_picture = last_picture = now;
         say("AUTORUN %s: loaded in %u ms\n", map, (unsigned)(now - load_from));
+        Card_Files(map);
 #ifdef ESP_PLATFORM
         say("AUTORUN %s: free PSRAM %u, internal %u; the least since the start %u, %u\n", map,
             (unsigned)both_free(), (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),

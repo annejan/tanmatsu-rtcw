@@ -9,6 +9,7 @@
   skips a scene skips it.
 - A start that hangs, and a game that stands still for a minute, now go back to the launcher, and the next start writes what is known about it, or about a
   crash, to `/sd/rtcw/crash.txt`.
+- A card with the game in several pak files, as the test builds had it, loads all levels. The files of `tools/convert.py` were never affected.
 - The PC build of the repository links again.
 
 ## 0.1.0

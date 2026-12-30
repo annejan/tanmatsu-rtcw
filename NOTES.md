@@ -432,6 +432,23 @@ off in the release of 0.1.0), the next start only writes `/sd/rtcw/crash.txt` an
 
 The first picture ends the start. A level that is chosen in the menu loads after that, under the eye of the stall detector: each line that the engine prints counts as progress. Not tried on the badge with this game; the kit's example passed there with a good start, a hang, a crash and a stall.
 
+### Too few places for open files
+
+`chateau` did not load on the badge with 0.2's test build (2026-12-30): "The poses of models/players/eliteguard/body.mds are not on the card as they should be". `ef_card.c` had 8 places for files that stay open. The card of the test builds
+has 8 paks and 5 `.bin` files; the `.bin` files and `cache/shaders.txt` take 6 places, and each pak with a soldier of the level takes one more. 0.1.0 has the same table.
+
+Measured on the PC, all 32 levels, with 20 places:
+
+| Files on the card | Places that a level needs |
+|---|---|
+| the four of `tools/convert.py` | 5 in every level at the most: 0.1.0 is not hit |
+| the 13 of the test builds | 10: `boss2`, `dark`, `end`; 9: `castle`, `chateau`, `cutscene11`, `dig`, `factory`, `norway`, `village2`, `xlabs`; 7 or 8: the other 21 |
+
+Now there are 20 places (3 KB of PSRAM more), and the message names the cause: no place, cannot open (with the errno), or compressed in its pak. The engine holds each pak open once more, so the most is 18 files with the card of the test builds (10 and 8), and one or two for music and speech, of the 32 that the mount allows.
+
+The PC did not see it for three reasons, all gone now: a pose that could not be opened came from a copy in memory without a word, `cache/shaders.txt` took no place, and the last run of the whole game had the converter's files, not those of the badge's card.
+`host/null.c` also sets the badge's limit for open files. With 8 places the PC stops at the same model as the badge. A script prints the open files of each level: "card: chateau: 9 of 20 files".
+
 ### Tests of 0.2 (all on the PC)
 
 - The whole game by script, all levels and scenes with their 26 saves and loads, fog on and the film among the files: every save compared equal, no line with BAD. Least free in the badge's heap model 1.09 MB (`dam`, while it loads), 1.24 MB in play (`village2`); 5 KB less than 0.1.0 on average, 47 KB at the most.
@@ -521,3 +538,5 @@ The first picture ends the start. A level that is chosen in the menu loads after
 - Look in the code where the original plays its film. The task said "New game"; it is the start of the program. Source: `common.c`, `Com_Init()`. Badge: no. Belongs: engines, id Tech 3.
 - A check that draws again without a shortcut must still keep up the tables that the shortcut kept, when something else reads them now. It told of faults in three levels that were its own. Source: `raster.c`, `SGL_CHECK` and `fog_over()`. Badge: no. Belongs: diagnostics.md.
 - Port kit v0.3.0's limits for the start: name the engine's own start and the first picture as steps, with three to four times the measured time, end the start at the first picture, and give the message that waits for a key no limit. The engine's way to give up (`Sys_Error`) waits for a key in the start too. Source: `main/main.c`, `ef_fatal()`. Badge: no. Belongs: port-kit.md.
+- A PC build that helps itself when a file cannot be opened hides the badge's fault. Let it fall back only for the one cause it was made for, count the same places, set the same limit for open files, and test with a copy of the very card that the badge has. Source: `ef_card.c`, `tr_pose.c`. Badge: yes, `chateau` on 2026-12-30. Belongs: diagnostics.md.
+- An error text for three causes costs a round on the badge. Say which of them it was, with the errno. Source: `Card_Fault()`. Badge: yes, the same run. Belongs: diagnostics.md.
