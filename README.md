@@ -45,7 +45,7 @@ and without fog. The lowest
 free memory in 14 levels was 1.4 MB. The film showed 4,128 of its 4,142 pictures, and its sound came too late once.
 
 Both versions were played by hand on the badge on 30 December 2026. 0.1.0: it "runs (pretty good)". 0.2.0, with the film: "looks sounds and plays
-great !!". Which levels were played and with which controls was not written down, nor whether the film was skipped or a game was saved.
+great !!"; the film was skipped, and no game was saved. Which levels were played and with which controls was not written down.
 
 ## Files of the game
 
