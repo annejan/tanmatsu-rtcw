@@ -307,7 +307,7 @@ It comes back when the mean is under 48 ms, or two seconds after the last shot. 
 
 - `run/milestone5` (script in `host/scripts/milestone5.txt`): music, a voice and a fight with the sound on; the pad and the menu; a save in the middle of a reload; `escape1`, `dam`, `swf` one after another, as build 4 stopped; then `tram` to `village1` with a saved game there. It needs `main/pak2.pk3` (23.4 MB, `village1`) and `main/sounds2.bin` (7.0 MB, the sounds of `village1`, `dam` and `swf` that `sounds.bin` lacks).
   On the PC the whole script runs to its end without a BAD line, with the model of the badge's heap: free at the lowest in play 1.41 MB in `escape1`, 1.31 in `dam`, 1.18 in `swf`, 3.19 in `village1`, 5.54 in `tram`, and 0.95 for a moment while a saved game loads in `swf`. With the address sanitizer: the part of `escape1` and the part from `tram` on, no finding. The mission twice, and the runs by keys, pad and mouse, are good too.
-- What a script changes is not written to `wolfconfig.cfg` any more (`ef_tour_keeps()`), and the speaker's level is not stored anywhere: the codec starts at 50 with each app.
+- What a script changes is not written to `wolfconfig.cfg` any more (`ef_tour_keeps()`), and the speaker's level is not stored anywhere: up to 0.2.0 the port kit started it at 100 with each app, since 0.2.1 `app_main()` takes the launcher's.
 - Two false alarms of the runs on the badge. "expect none; the menu is ingame": a picture to the card takes longer than the time between the lines of the script, so pressing B, letting go and looking all ran in one picture, and the menu had not seen the key. With `RT_SHOT_MS=900` the PC shows the same line. The clock now stands still during a picture to the card, and two pictures pass after each key.
   "ammunition 54898 (54962)": the count gave a round in the belt another weight than one in the magazine, so a reload of 32 rounds of the MP40 changes it by exactly the 64 that were seen. A reload that ended between the two looks explains it (concluded, not seen in the log). The count is now the plain sum, tested with a save in the middle of a reload.
 
@@ -469,6 +469,17 @@ The PC did not see it for three reasons, all gone now: a pose that could not be 
 - Address sanitizer: film, skip, "New game", fog on and off, a fight of five, `crypt1`, `dam`, `tram`, `dark`: no fault.
 - `SGL_CHECK` (each band drawn again without `hidden()`), all 27 levels: no pixel differs. It first told of differences in `chateau`, `escape1` and `trainyard`, but the check itself was wrong: without `hidden()` nobody keeps the table that `fog_over()` reads.
 - The trace facility: its cost in speed cannot be measured on the PC. It adds counting to each switch of tasks, and the game has few. The badge must tell.
+
+## 0.2.1: port kit v0.4.2
+
+- **The volume at the start** is the launcher's (`tpk_audio_launcher_volume()`, read in `app_main()`). Up to 0.2.0 it was the kit's 100. The game never stored the speaker's level, so there is no old value to sort out.
+  The mix is quiet. 121 s of a run by script on the PC (menu, first scene, `escape1`, a fight; effects 0.8, music 0.25, as the game sets them): median -34 dBFS for a second, the loudest tenth from -28, peak -7.4, no sample at the limit.
+  The launcher at 70 is about 27 dB below the 100 of before. Whether that is loud enough has to be heard on the badge.
+- **A run by script for this** (`autorun.txt` of the handover, 2 minutes): new game from the menu, first scene, `escape1`, a fight, a saved game made and loaded, "Leave Wolfenstein". On the PC with the badge's allocator and the files of the badge's card: to its end, no line with BAD, the player the same after the load.
+- **A tap of a pad's button or a click**: nothing to change. `ef_pad_sample()` collects the pad's buttons every 10 ms in a task of its own, and `badge_hid_take_state()` gives every press and release of the mouse since the last look.
+- **ESP-IDF stays at v6.0.2.** v6.1.1 takes about 11 KB more internal RAM in other ports. The least that this game had free on the badge is 34,295 bytes (0.2's test build, 2026-12-30), so about 23 KB would be left. Not built with v6.1.1.
+  First bring the fixed part down: 306 KB of internal RAM is the app's own code and data.
+- Sizes: app 2,288,672 bytes (0.2.0: 2,287,984), 608 bytes of internal RAM more by its sections (305,732 and 305,124).
 
 ## Open questions
 

@@ -402,6 +402,10 @@ void app_main(void) {
         ef_leave();
     }
 
+    // The volume of the launcher, at each start: the game stores none of its own. Read here, in a task with its
+    // stack in internal RAM: NVS reads the flash chip, which the engine's task must not do.
+    tpk_audio_set_volume(tpk_audio_launcher_volume());
+
 #if !CONFIG_LOG_DEFAULT_LEVEL_NONE
     // Debug builds: the speaker's volume for a quiet test, 0-100.
     FILE* quiet = fopen(DATA_DIR "/volume.txt", "r");

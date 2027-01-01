@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.1
+
+- The sound starts at the volume that you set in the launcher, for the speaker or for headphones. Up to 0.2.0 it always started at the highest.
+  The volume keys and **Speaker** in the menu change it until you leave the game, as before; the game does not store it.
+- The licence file of the app has the notice of the motion sensor's driver, which was missing.
+- The common code of the badge's ports is its version 0.4.2. In the game itself nothing changed.
+
 ## 0.2.0
 
 - Fog, as the original has it: by distance over the whole picture, and the fog in rooms and over water with its true curve. **Sound and picture**

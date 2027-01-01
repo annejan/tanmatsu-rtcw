@@ -102,10 +102,11 @@ These files are made from the game, so they are for you alone: do not pass them 
 | Skip a scene or the film | Space, Enter, Esc | A, B | click |
 | Quick save, quick load | F2 (orange triangle), F3 (yellow square) | in the menu | |
 | Menu | Esc or the power button | Start | |
+| Volume | the volume keys, or **Speaker** in the menu | | |
 | In the menus: choose, press, back | arrows, Enter, Esc | cross, A, B | move, left |
 
 All of them can be changed in the menu under **Controls**; "Default controls" brings these back. **Leave Wolfenstein** in the menu goes back to the
-launcher. Saves of the PC game do not load: the badge's records are smaller.
+launcher. The sound starts at the launcher's volume each time; a change in the game holds until you leave it. Saves of the PC game do not load: the badge's records are smaller.
 
 ## Build
 
