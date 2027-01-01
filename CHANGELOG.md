@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.2
+
+- With a Google Stadia controller each trigger aimed and fired at once. Now the left one aims and the right one fires.
+  Other controllers work as before.
+- Built with tanmatsu-port-kit 0.4.3, which has the repair. Still ESP-IDF v6.0.2. In the game itself nothing changed:
+  its files, settings and saved games stay as they are.
+
 ## 0.2.1
 
 - The sound starts at the volume that you set in the launcher, for the speaker or for headphones. Up to 0.2.0 it always started at the highest.
