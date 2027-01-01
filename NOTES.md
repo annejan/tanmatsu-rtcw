@@ -479,6 +479,7 @@ The PC did not see it for three reasons, all gone now: a pose that could not be 
 - **A tap of a pad's button or a click**: nothing to change. `ef_pad_sample()` collects the pad's buttons every 10 ms in a task of its own, and `badge_hid_take_state()` gives every press and release of the mouse since the last look.
 - **ESP-IDF stays at v6.0.2.** v6.1.1 takes about 11 KB more internal RAM in other ports. The least that this game had free on the badge is 34,295 bytes (0.2's test build, 2026-12-30), so about 23 KB would be left. Not built with v6.1.1.
   First bring the fixed part down: 306 KB of internal RAM is the app's own code and data.
+- **On the badge** on 2027-01-01 with that script (test build 3c15603), to its end without a BAD line: median 27.5 pictures a second while walking and 22.0 in the fight, no block of sound too late, least internal RAM 35,175 bytes, the same player after loading, the launcher's volume read (97). The sound was off in the run. The release build was started and ran for 45 seconds.
 - Sizes: app 2,288,672 bytes (0.2.0: 2,287,984), 608 bytes of internal RAM more by its sections (305,732 and 305,124).
 
 ## Open questions
